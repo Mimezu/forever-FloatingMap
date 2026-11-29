@@ -267,13 +267,24 @@ _G.OpenMapAPI = om
 function om.WorldFromMap(id, x, y) return 0.2 + 0.1 * x, 0.3 + 0.1 * y end
 function om.WorldSize() return 10000, 6000 end
 function om.IsLent() return om.lent end
-function om.LendArt(view, level) om.lent = true om.view, om.level = view, level return 700 end
+function om.LendArt(view, level)
+    if not om.built then return nil, "not built yet" end
+    om.lent = true om.view, om.level = view, level return 700
+end
 function om.LentView(u, v, k) om.u, om.v, om.k = u, v, k end
 function om.ReturnArt() om.lent = false om.returned = (om.returned or 0) + 1 end
 FloatingMapDB.zoom = 1
 events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")      -- (the zone's rectangle on OpenMap's world)
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+local said
+print = function(m) said = m end
+SlashCmdList.FLOATINGMAP("why")
+assert(not om.lent and said and said:find("open M once"), "not built yet: /fmap why says so")
+om.built = true
 for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end    -- (lent within a second)
 assert(om.lent and om.view, "OpenMap's map lent to the card")
+SlashCmdList.FLOATINGMAP("why")
+assert(said:find("on the card"), "/fmap why: on the card")
 local function TilesShown()
     local n = 0
     for _, f in ipairs(frames) do if f.kind == "Texture" and type(rawget(f, "texture")) == "number" and rawget(f, "texture") > 1000 and f.shown then n = n + 1 end end

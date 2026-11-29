@@ -507,11 +507,19 @@ local function SetLevels(top)
     corners:SetFrameLevel(top and top + 6 or levels.corners)
 end
 
+local why = "not tried yet"          -- (/fmap why: why OpenMap's map isn't on the card)
 local function Lend()
     local om = OM()
-    if lentTop or not (om and om.LendArt and worldRect and artW) then return end
-    local top = Call(om.LendArt, view, levels.art + 1)
-    if type(top) ~= "number" then return end
+    if lentTop then return end
+    if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
+    if not artW then why = "no map here" return end
+    if not worldRect then why = "this zone isn't on OpenMap's world" return end
+    local top, reason = Call(om.LendArt, view, levels.art + 1)
+    if type(top) ~= "number" then
+        why = reason == "not built yet" and "its map isn't built yet: open M once" or (reason or "refused")
+        return
+    end
+    why = "lent"
     lentTop = top
     SetLevels(top)
     HideFrom(tiles, 1) HideFrom(overlays, 1)
@@ -1005,6 +1013,8 @@ SlashCmdList.FLOATINGMAP = function(msg)
         for _, k in ipairs({ "w", "h", "place", "opacity", "moving", "zoom" }) do db[k] = P.DEFAULTS[k] end
         if card then Place() DrawLines() end
         print("|cfff5cc6bFloating Map|r reset")
+    elseif msg == "why" then
+        print(("|cfff5cc6bFloating Map|r OpenMap: %s"):format(lentTop and "on the card" or why))
     else
         API.Toggle()
     end

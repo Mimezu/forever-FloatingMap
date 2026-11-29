@@ -59,7 +59,7 @@ function S.PlayerHidden() return playerHidden end
 function S.SetPlayerHidden(h) playerHidden = h and true or false end
 function S.SetZoom(z, px) S.zoom, S.px = z, px end
 function S.SetView(u, v) S.u, S.v = u, v end
-local mod = { OwnViewOn = function() return false end, PadViewOn = function() return false end }
+local mod = { OwnViewOn = function() return false end, PadViewOn = function() return true end }   -- (gamepad mode: the controller view's art)
 local ns = { MapStitch = S, Safe = { Finite = function(...) for _, x in ipairs({ ... }) do if x ~= x or x == math.huge then return false end end return true end } }
 function ns:GetModule() return mod end
 WorldMapFrame = Frame(100)
@@ -72,12 +72,13 @@ local API = OpenMapAPI
 WorldMapFrame.shown = true
 local view = Frame(50)
 view.w, view.h = 500, 300
-check(API.LendArt(view, 51) == nil and not API.IsLent(), "refused while the world map is open")
+local none, why = API.LendArt(view, 51)
+check(none == nil and why == "the world map is open" and not API.IsLent(), "refused while the world map is open, and why")
 WorldMapFrame.shown = false
 
 -- lent
 local top = API.LendArt(view, 51)
-check(type(top) == "number" and API.IsLent(), "lent while it's closed")
+check(type(top) == "number" and API.IsLent(), "lent while it's closed, the controller view's art too")
 check(host == S.WORLD and S.rehosted, "laid out on the whole world, on the borrower's canvas")
 check(shownNow and playerHidden, "shown, OpenMap's own arrow off (the card has its own)")
 check(chart.level < root.level and root.level < rootChild.level and rootChild.level < pinRoot.level, "levels lifted in their order")

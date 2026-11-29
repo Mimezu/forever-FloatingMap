@@ -26,6 +26,10 @@ the zone's edges). Opening M takes it back at once; the card shows the zone's ow
 This needs a small change in OpenMap (`API.lua`, `Map/Stitch.lua`, marked "local change"); an
 OpenMap update removes it, and the card then shows the zone's own art.
 
+OpenMap builds its map at the first M of a session in gamepad mode (its controller view), a few
+seconds after loading otherwise. Until then the card shows the zone's own art. `/fmap why` says
+why OpenMap's map isn't on the card.
+
 ## Open it
 
 - Gamepad Companion: Choose > Windows > Floating map
