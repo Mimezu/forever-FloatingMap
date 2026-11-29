@@ -1,0 +1,108 @@
+-- lua5.1 tests/OpenMapLend.lua (from FloatingMap's folder): OpenMap's local lending hook (its API.lua:
+-- LendArt / LentView / ReturnArt) against a stand-in for its art. Refused while the world map is open;
+-- lent: laid out on the world, shown, its own arrow off, levels lifted in order; the world map opening
+-- takes it back as it was (its map laid out again, levels, shown, arrow).
+local path = arg[1] or "../OpenMap/API.lua"
+local n = 0
+local function check(ok, what) n = n + 1 assert(ok, what) end
+
+local F = {}
+F.__index = F
+local function Frame(level, parent)
+    local f = setmetatable({ level = level, parent = parent, children = {}, shown = true, hooks = {} }, F)
+    if parent then table.insert(parent.children, f) end
+    return f
+end
+function F:GetFrameLevel() return self.level end
+function F:SetFrameLevel(l) self.level = l end
+function F:GetChildren() return unpack(self.children) end
+function F:SetParent(p) self.parent = p self.level = (p and p.level or 0) + 1 end
+function F:SetSize(w, h) self.w, self.h = w, h end
+function F:GetWidth() return self.w or 0 end
+function F:GetHeight() return self.h or 0 end
+function F:Show() self.shown = true end
+function F:Hide() self.shown = false end
+function F:IsShown() return self.shown end
+function F:SetScale(s) self.scale = s end
+function F:ClearAllPoints() self.point = nil end
+function F:SetPoint(...) self.point = { ... } end
+function F:HookScript(name, fn) self.hooks[name] = fn end
+function F:Fire(name) if self.hooks[name] then self.hooks[name](self) end end
+
+CreateFrame = function() return Frame(1) end
+C_Timer = { After = function() end }
+GetTime = function() return 0 end
+
+-- the stitched art: a root with a child, the icons, the chart; on Blizzard's canvas, laid out for 1424
+local blizzardCanvas = Frame(200)
+local root = Frame(300, blizzardCanvas)
+local rootChild = Frame(310, root)
+local pinRoot = Frame(400, blizzardCanvas)
+local chart = Frame(290, blizzardCanvas)
+local host = 1424
+local shownNow, playerHidden = false, false
+local S = { WORLD = 947, rehosted = false }
+local calls = {}
+function S.IsBuilt() return true end
+function S.Size() return 10000, 6000 end
+function S.Roots() return root, pinRoot, chart end
+function S.HostMapID() return host end
+function S.Layout(id) host = id calls[#calls + 1] = "layout " .. id return true end
+function S.Rehost(to)
+    local dest = to or blizzardCanvas
+    root:SetParent(dest) pinRoot:SetParent(dest) chart:SetParent(dest)
+    S.rehosted = to and true or false
+end
+function S.SetShown(on) shownNow = on and true or false end
+function S.IsShownNow() return shownNow end
+function S.PlayerHidden() return playerHidden end
+function S.SetPlayerHidden(h) playerHidden = h and true or false end
+function S.SetZoom(z, px) S.zoom, S.px = z, px end
+function S.SetView(u, v) S.u, S.v = u, v end
+local mod = { OwnViewOn = function() return false end, PadViewOn = function() return false end }
+local ns = { MapStitch = S, Safe = { Finite = function(...) for _, x in ipairs({ ... }) do if x ~= x or x == math.huge then return false end end return true end } }
+function ns:GetModule() return mod end
+WorldMapFrame = Frame(100)
+WorldMapFrame.shown = false
+
+assert(loadfile(path))("OpenMap", ns)
+local API = OpenMapAPI
+
+-- refused while the world map is open
+WorldMapFrame.shown = true
+local view = Frame(50)
+view.w, view.h = 500, 300
+check(API.LendArt(view, 51) == nil and not API.IsLent(), "refused while the world map is open")
+WorldMapFrame.shown = false
+
+-- lent
+local top = API.LendArt(view, 51)
+check(type(top) == "number" and API.IsLent(), "lent while it's closed")
+check(host == S.WORLD and S.rehosted, "laid out on the whole world, on the borrower's canvas")
+check(shownNow and playerHidden, "shown, OpenMap's own arrow off (the card has its own)")
+check(chart.level < root.level and root.level < rootChild.level and rootChild.level < pinRoot.level, "levels lifted in their order")
+check(chart.level >= 52 and top == pinRoot.level, "over the borrower's level; the top returned")
+check(API.LendArt(view, 51) == top, "lent once")
+
+-- the view
+API.LentView(0.3, 0.4, 0.05)
+check(S.u == 0.3 and S.v == 0.4 and S.px == 0.05, "OpenMap's view work at the borrower's view")
+
+-- the world map opening takes it back: its own map from before
+WorldMapFrame.shown = true
+WorldMapFrame:Fire("OnShow")
+check(not API.IsLent() and not S.rehosted, "taken back as the world map opens")
+check(host == 1424, "laid out for its map again")
+check(root.level == 300 and rootChild.level == 310 and pinRoot.level == 400 and chart.level == 290, "levels as they were")
+check(shownNow == false and playerHidden == false, "shown and its arrow as they were")
+
+-- lent again, and the world map opening onto another map (OpenMap lays it out itself): left to it
+WorldMapFrame.shown = false
+API.LendArt(view, 51)
+WorldMapFrame.shown = true
+S.Layout(1425)                     -- (OpenMap's own, as the map opens onto Alterac)
+shownNow = true
+WorldMapFrame:Fire("OnShow")
+check(host == 1425 and shownNow == true, "OpenMap's own layout for the map it opened onto kept")
+
+print(("OpenMap lending: %d checks ok"):format(n))

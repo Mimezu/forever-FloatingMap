@@ -53,6 +53,13 @@ local mapID, artW, artH             -- the zone shown, its art's size
 local tiles, overlays, questMarks, partyDots, placeMarks = {}, {}, {}, {}, {}
 local dirty = { map = true, quests = true, places = true, rares = true, zone = false, blobs = false }
 local label                         -- the name of what's under the cursor
+local corners                       -- the box's rounded corners, over the map
+local levels                        -- art, marks and corners' own frame levels
+local lentTop                       -- OpenMap's map lent to the card: the top frame level it took
+local worldRect                     -- the zone on OpenMap's world: { u0, v0, u1, v1 }
+local lentView = {}                 -- the view OpenMap's map was last put at
+local pan, panDrag                  -- the centre dragged to (zone 0..1); the drag under way
+local idle = 0                      -- seconds the cursor's been off the card since a pan
 
 ---------------------------------------------------------------------------
 -- Drawing bits
@@ -166,6 +173,7 @@ local function DrawArt()
     end
     artW, artH = layer.layerWidth, layer.layerHeight
     art:SetSize(artW, artH)
+    if lentTop then HideFrom(tiles, 1) HideFrom(overlays, 1) return end
     local tw, th = layer.tileWidth, layer.tileHeight
     local cols, rows = math.ceil(artW / tw), math.ceil(artH / th)
     local files = C_Map.GetMapArtLayerTextures(mapID, 1) or {}
@@ -378,6 +386,14 @@ local function Refresh()
         local changed = id ~= mapID
         mapID = id
         artID = ArtID(id)
+        worldRect = nil
+        local om = rawget(_G, "OpenMapAPI")
+        if id and om and om.WorldFromMap then
+            local u0, v0 = Call(om.WorldFromMap, id, 0, 0)
+            local u1, v1 = Call(om.WorldFromMap, id, 1, 1)
+            if u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then worldRect = { u0, v0, u1, v1 } end
+        end
+        lentView.s = nil
         local info = id and C_Map.GetMapInfo(id)
         card.title:SetText(info and info.name or "")
         DrawArt()
@@ -478,15 +494,70 @@ local function DrawPlaces(list, n)
     return n
 end
 
+---------------------------------------------------------------------------
+-- OpenMap's map on the card (with OpenMap installed): lent by OpenMap while its world map is closed
+-- (OpenMapAPI.LendArt: only OpenMap's own frames move; the world map opening takes them back). Our own
+-- zone art is put away under it; the quest areas, marks and corners go over it.
+---------------------------------------------------------------------------
+local function OM() return rawget(_G, "OpenMapAPI") end
+
+local function SetLevels(top)
+    art:SetFrameLevel(top and top + 1 or levels.art)
+    marks:SetFrameLevel(top and top + 3 or levels.marks)
+    corners:SetFrameLevel(top and top + 6 or levels.corners)
+end
+
+local function Lend()
+    local om = OM()
+    if lentTop or not (om and om.LendArt and worldRect and artW) then return end
+    local top = Call(om.LendArt, view, levels.art + 1)
+    if type(top) ~= "number" then return end
+    lentTop = top
+    SetLevels(top)
+    HideFrom(tiles, 1) HideFrom(overlays, 1)
+    lentView.s = nil
+end
+
+-- giveBack: ours to hand back (the card closing); else OpenMap took it (its world map opened)
+local function Unlend(giveBack)
+    if not lentTop then return end
+    lentTop = nil
+    local om = OM()
+    if giveBack and om and om.IsLent and Call(om.IsLent) then Call(om.ReturnArt) end
+    SetLevels(nil)
+    dirty.map = true          -- (our own zone art again)
+end
+
+local function LentView()
+    local om = OM()
+    if not (lentTop and om and worldRect) then return end
+    if lentView.s == vS and lentView.l == vL and lentView.t == vT and lentView.w == vW and lentView.h == vH then return end
+    lentView.s, lentView.l, lentView.t, lentView.w, lentView.h = vS, vL, vT, vW, vH
+    local WW = Call(om.WorldSize)
+    if not WW then return end
+    local zx, zy = P.Centre(vW, vH, artW, artH, vS, vL, vT)
+    local u, v, k = P.WorldView(worldRect, zx, zy, artW, vS, WW)
+    Call(om.LentView, u, v, k)
+end
+
 local function Layout()
     vW, vH = view:GetWidth() or 0, view:GetHeight() or 0
+    -- (OpenMap took its map back: its world map opened)
+    if lentTop then
+        local om = OM()
+        if not (om and om.IsLent and Call(om.IsLent)) or not worldRect then Unlend(true) end
+    end
     if not artW or vW <= 0 or vH <= 0 then
         art:Hide() marks:Hide()
         return
     end
     art:Show() marks:Show()
     local px, py = PlayerAt("player")
-    vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, px, py)
+    if pan then
+        vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, pan.x, pan.y, lentTop ~= nil)
+    else
+        vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, px, py)
+    end
     if vS ~= art.vS then
         art.vS = vS
         art:SetScale(vS)
@@ -497,6 +568,7 @@ local function Layout()
         art:ClearAllPoints()
         art:SetPoint("TOPLEFT", view, "TOPLEFT", vL / vS, -vT / vS)
     end
+    LentView()
     cx, best, bestName = nil, HOVER, nil
     if view:IsMouseOver() and GetCursorPosition then
         local x, y = GetCursorPosition()
@@ -759,6 +831,24 @@ local function Tick(_, dt)
     if since > 1 then
         since = 0
         dirty.zone, dirty.rares = true, true
+        if not lentTop then Lend() end
+    end
+    -- a drag inside the map pans it; a few seconds after the cursor leaves the card, it eases back to you
+    if panDrag and artW and vS > 0 then
+        local x, y = GetCursorPosition()
+        local es = view:GetEffectiveScale()
+        local nx, ny = P.Pan(panDrag.cx, panDrag.cy, x / es - panDrag.x, panDrag.y - y / es, artW, artH, vS)
+        pan = pan or {}
+        pan.x, pan.y = nx, ny
+    end
+    if pan and not panDrag then
+        if card:IsMouseOver() then idle = 0 else idle = idle + dt end
+        if idle > 3 then
+            local px, py = PlayerAt("player")
+            px, py = px or 0.5, py or 0.5
+            pan.x, pan.y = P.Step(pan.x, px, dt, 3), P.Step(pan.y, py, dt, 3)
+            if math.abs(pan.x - px) < 0.002 and math.abs(pan.y - py) < 0.002 then pan = nil end
+        end
     end
     if dragging then
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then dragging = nil
@@ -808,9 +898,17 @@ local function Build()
     view:SetClipsChildren(true)
     view:EnableMouse(true)
     view:EnableMouseWheel(true)
-    view:RegisterForDrag("LeftButton")
-    view:SetScript("OnDragStart", StartMove)
-    view:SetScript("OnDragStop", StopMove)
+    -- a drag inside pans the map (only the name's band moves the card)
+    view:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" or not artW or vS <= 0 then return end
+        local x, y = GetCursorPosition()
+        local es = self:GetEffectiveScale()
+        local zx, zy = P.Centre(vW, vH, artW, artH, vS, vL, vT)
+        panDrag = { x = x / es, y = y / es, cx = zx, cy = zy }
+        idle = 0
+    end)
+    view:SetScript("OnMouseUp", function() panDrag = nil end)
+    view:SetScript("OnHide", function() panDrag = nil end)
     view:SetScript("OnMouseWheel", function(_, delta)
         db.zoom = P.Clamp(db.zoom * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), P.ZOOM[1], P.ZOOM[2])
     end)
@@ -839,9 +937,10 @@ local function Build()
     arrow = marks:CreateTexture(nil, "OVERLAY", nil, 7)
     arrow:SetTexture(ARROW)
     arrow:SetSize(22, 22)
-    local corners = CreateFrame("Frame", nil, box)
+    corners = CreateFrame("Frame", nil, box)
     corners:SetAllPoints(box)
     corners:SetFrameLevel(marks:GetFrameLevel() + 5)
+    levels = { art = art:GetFrameLevel(), marks = marks:GetFrameLevel(), corners = corners:GetFrameLevel() }
     local r = R - INSET
     for corner, s in pairs(SIGN) do
         local t = Tex(corners, "OVERLAY", 7, CORNER, DARK, 1)
@@ -869,7 +968,7 @@ local function Build()
     for _, row in ipairs(lines) do row:SetAlpha(0) end
     Grips()
     card:SetScript("OnUpdate", Tick)
-    card:SetScript("OnHide", function() StopMove() StopSize() end)
+    card:SetScript("OnHide", function() StopMove() StopSize() Unlend(true) panDrag = nil end)
     Place()
 end
 
@@ -886,6 +985,8 @@ function API.Show()
     db.shown = true
 end
 function API.Hide()
+    Unlend(true)
+    pan, panDrag = nil, nil
     if card then card:Hide() end
     db.shown = false
 end

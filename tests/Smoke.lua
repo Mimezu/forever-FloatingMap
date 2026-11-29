@@ -260,5 +260,63 @@ assert(card:IsShown() and FloatingMapDB.shown == true, "/fmap opens")
 SlashCmdList.FLOATINGMAP("reset")
 assert(FloatingMapDB.zoom == 1 and FloatingMapDB.opacity == 1, "reset")
 
+
+-- OpenMap installed: its map lent to the card while its world map is closed
+local om = { lent = false, calls = {} }
+_G.OpenMapAPI = om
+function om.WorldFromMap(id, x, y) return 0.2 + 0.1 * x, 0.3 + 0.1 * y end
+function om.WorldSize() return 10000, 6000 end
+function om.IsLent() return om.lent end
+function om.LendArt(view, level) om.lent = true om.view, om.level = view, level return 700 end
+function om.LentView(u, v, k) om.u, om.v, om.k = u, v, k end
+function om.ReturnArt() om.lent = false om.returned = (om.returned or 0) + 1 end
+FloatingMapDB.zoom = 1
+events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")      -- (the zone's rectangle on OpenMap's world)
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end    -- (lent within a second)
+assert(om.lent and om.view, "OpenMap's map lent to the card")
+local function TilesShown()
+    local n = 0
+    for _, f in ipairs(frames) do if f.kind == "Texture" and type(rawget(f, "texture")) == "number" and rawget(f, "texture") > 1000 and f.shown then n = n + 1 end end
+    return n
+end
+assert(TilesShown() == 0, "our own tiles put away under it")
+-- the view handed to OpenMap: the zone point at the centre on its world
+assert(om.u and math.abs(om.u - (0.2 + 0.1 * 0.5)) < 0.02 and math.abs(om.v - (0.3 + 0.1 * 0.5)) < 0.02, "centred on you on OpenMap's world")
+-- the world map opens: OpenMap took it back; our art comes back
+om.lent = false
+card.scripts.OnUpdate(card, 1 / 60)
+card.scripts.OnUpdate(card, 1 / 60)
+assert(TilesShown() == 12, "our own tiles back when OpenMap takes its map")
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(om.lent, "lent again once it's free")
+-- closing the card hands it back
+FloatingMap_Toggle()
+assert(not om.lent and om.returned == 1, "the card closing hands OpenMap's map back")
+FloatingMap_Toggle()
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+
+-- a drag inside the map pans it; the card stays where it is; it eases back to you after
+local cardPoints = #card.points
+local before = om.u
+MOUSE_OVER = true
+GetCursorPosition = function() return 150, -50 end
+view.scripts.OnMouseDown(view, "LeftButton")
+GetCursorPosition = function() return 130, -50 end   -- (20 px left: the map moves left, the centre right)
+card.scripts.OnUpdate(card, 1 / 60)
+view.scripts.OnMouseUp(view, "LeftButton")
+card.scripts.OnUpdate(card, 1 / 60)
+assert(om.u > before, "the drag panned the map")
+assert(#card.points == cardPoints and not card.calls.StartMoving, "the card itself didn't move")
+assert(rawget(view, "scripts").OnDragStart == nil, "a drag inside never moves the card")
+MOUSE_OVER = false
+for _ = 1, 60 * 8 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(math.abs(om.u - before) < 0.002, "back on you a few seconds after")
+-- only the name's band moves the card
+local handle
+for _, f in ipairs(frames) do if f.scripts.OnDragStart and f ~= view then handle = f end end
+handle.scripts.OnDragStart(handle)
+assert(card.calls.StartMoving, "the name's band moves the card")
+handle.scripts.OnDragStop(handle)
+_G.OpenMapAPI = nil
 assert(#touched == 0, "Blizzard's map touched: " .. table.concat(touched, ", "))
 io.write("FloatingMap smoke: ok\n")

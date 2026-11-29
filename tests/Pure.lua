@@ -81,4 +81,14 @@ local s0, l0, t0 = P.View(400, 200, 1000, 600, 1)
 eq(l0, 0, "no player: the zone's middle, clamped x"); eq(t0, -(600 * s0 - 200) / 2, "no player: centred y")
 eq(P.Step(0.3, 1, nil), 0.3, "no time: no step")
 
+-- past the zone's edges with OpenMap's map round it
+local fs, fl, ft = P.View(500, 300, 1000, 600, 2, 0, 0, true)
+eq(fl, 250, "free: the zone's corner at the centre x"); eq(ft, 150, "free: y")
+local zx, zy = P.Centre(500, 300, 1000, 600, fs, fl, ft)
+eq(zx, 0, "the centre back x"); eq(zy, 0, "the centre back y")
+local px2, py2 = P.Pan(0.5, 0.5, 100, -50, 1000, 600, 1)
+eq(px2, 0.4, "a drag right moves the centre left"); eq(py2, 0.5 + 50 / 600, "a drag up moves it down")
+local u, v, k = P.WorldView({ 0.2, 0.3, 0.4, 0.5 }, 0.5, 0.5, 1000, 0.5, 10000)
+eq(u, 0.3, "world u"); eq(v, 0.4, "world v"); eq(k, 0.5 * 1000 / (0.2 * 10000), "view px per world unit")
+
 print(("FloatingMap pure: %d checks ok"):format(n))

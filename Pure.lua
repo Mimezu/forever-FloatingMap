@@ -79,16 +79,37 @@ function P.CardSize(w, h) return w + 2 * P.PAD, h + P.TOP + P.BARS + P.PAD end
 function P.BoxSize(cw, ch) return cw - 2 * P.PAD, ch - P.TOP - P.BARS - P.PAD end
 
 -- The view: the zone's art (W x H) filling the box (vw x vh, no empty edges), zoomed, centred on
--- the player (px, py: 0..1; nil: the zone's middle) as far as the art's edges allow.
+-- (cx, cy: 0..1 on the zone; nil: its middle) as far as the art's edges allow; `free`: past its
+-- edges too (OpenMap's map round it, seamless).
 -- -> scale, left, top (the art's top left in the box, top downward positive)
 P.ZOOM = { 1, 4 }
-function P.View(vw, vh, W, H, zoom, px, py)
+function P.View(vw, vh, W, H, zoom, cx, cy, free)
     if not (W and H and W > 0 and H > 0 and vw > 0 and vh > 0) then return 1, 0, 0 end
     local s = math.max(vw / W, vh / H) * P.Clamp(zoom or 1, P.ZOOM[1], P.ZOOM[2])
-    local cx, cy = (px or 0.5) * W * s, (py or 0.5) * H * s
-    local left = P.Clamp(vw / 2 - cx, vw - W * s, 0)
-    local top = P.Clamp(vh / 2 - cy, vh - H * s, 0)
+    local left, top = vw / 2 - (cx or 0.5) * W * s, vh / 2 - (cy or 0.5) * H * s
+    if not free then
+        left = P.Clamp(left, vw - W * s, 0)
+        top = P.Clamp(top, vh - H * s, 0)
+    end
     return s, left, top
+end
+
+-- the zone point at the box's centre, for a view (scale, left, top)
+function P.Centre(vw, vh, W, H, s, left, top)
+    return (vw / 2 - left) / (W * s), (vh / 2 - top) / (H * s)
+end
+
+-- a drag on the map: the centre moved against the cursor (dx, dy: view px since the press)
+function P.Pan(cx0, cy0, dx, dy, W, H, s)
+    return cx0 - dx / (W * s), cy0 - dy / (H * s)
+end
+
+-- OpenMap's view for ours: the world point at the box's centre and view px per world unit, from the
+-- zone's rectangle on OpenMap's world (u0, v0, u1, v1) and its world size (WW)
+function P.WorldView(rect, zx, zy, W, s, WW)
+    local u = rect[1] + zx * (rect[3] - rect[1])
+    local v = rect[2] + zy * (rect[4] - rect[2])
+    return u, v, s * W / ((rect[3] - rect[1]) * WW)
 end
 
 -- An explored overlay's tile: its size in art pixels and the share of its file used

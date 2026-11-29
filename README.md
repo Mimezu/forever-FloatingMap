@@ -12,11 +12,19 @@ A floating map card of its own: the zone you're in, in a rounded frame with a so
 - Hover it: two thin gold lines under it.
   - **Opacity**
   - **Moving**: how much stays while you move
-- Drag it anywhere to move it, any edge or corner to size it. Wheel: zoom.
+- Drag the zone's name to move it, any edge or corner to size it.
+- Drag inside the map to pan it; it eases back to you a few seconds after. Wheel: zoom.
 - Pad: its cursor, as the mouse (point at a line, A).
 
 Blizzard's world map (M, L) is never touched. The card is a window of its own, drawn from the
 game's map data.
+
+## With OpenMap
+
+While its world map is closed, OpenMap lends its seamless map to the card (and you can pan past
+the zone's edges). Opening M takes it back at once; the card shows the zone's own art meanwhile.
+This needs a small change in OpenMap (`API.lua`, `Map/Stitch.lua`, marked "local change"); an
+OpenMap update removes it, and the card then shows the zone's own art.
 
 ## Open it
 
@@ -26,4 +34,4 @@ game's map data.
 
 ## Tests
 
-`lua5.1 tests/Pure.lua` and `lua5.1 tests/Smoke.lua` from this folder.
+`lua5.1 tests/Pure.lua`, `lua5.1 tests/Smoke.lua` and `lua5.1 tests/OpenMapLend.lua` from this folder.
