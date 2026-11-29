@@ -2,12 +2,11 @@
 ## Title: |cfff5cc6bFloating|rMap
 ## Notes: The M map as a clean floating card: just the map, the zone's name, opacity. /fmap
 ## Author: Mimezu
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: FloatingMapDB
-## OptionalDeps: OpenMap, Blizzard_WorldMap
+## OptionalDeps: Blizzard_WorldMap
 ## Category: Mimezu's Suite
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 
 Pure.lua
 Core.lua
-Bindings.xml

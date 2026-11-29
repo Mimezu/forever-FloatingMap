@@ -3,21 +3,26 @@
 -- quest list, and sits in a rounded rectangle with a soft shadow, in the flight line's manner
 -- (GamepadCompanion/Passage.lua): a thin brass rim, dark inside, the zone's name above it as in
 -- an old book, and under it, on hover or pad focus, two thin gold lines: opacity, and how much
--- of it stays while you move. Drag the name to move it, any edge or corner to size it.
+-- of it stays while you move. Drag the name to move it, any edge or corner to size it. With the
+-- pad: D-pad up picks a line, L1 / R1 move it.
 --
 -- Only the plain windowed map floats. L (the quest log beside it), full screen and
--- battlegrounds keep Blizzard's map (there Blizzard lays it out: OpenMap's #472, a group dot's
--- Report AFK blocked). M opens it floating again: while on, the map is kept windowed with no log
--- (the CVars miniWorldMap and questLogOpen, set back when it's turned off).
+-- battlegrounds are Blizzard's map exactly as it was: everything changed for the card is put
+-- back as it leaves (and every time the map closes), and the windows' own addons (Forever
+-- Windows, OpenMap) lay it out again. They leave the card alone (FloatingMapAPI.OwnsWindow).
+-- Other addons' buttons over the map (OpenMap's tabs, favourites, coordinates; Mastercraft's
+-- Nodes button) are set aside while it's a card: only what they draw on the map stays.
+-- M opens it floating: while on, the map is kept windowed with no log (the CVars miniWorldMap
+-- and questLogOpen, set back when it's turned off).
 -- In a fight the map holds a protected pin, so it isn't placed, sized or changed then: what
 -- waited is done as the fight ends.
--- OpenMap leaves the window alone while it floats (FloatingMapAPI.OwnsWindow, read in its
--- Map\Window.lua).
 local ADDON, ns = ...
 local P = ns.P
 
 local API = {}
 FloatingMapAPI = API
+-- (other addons' controls to keep off the card: they add frames here, loaded before or after us)
+_G.FloatingMapControls = _G.FloatingMapControls or {}
 
 local MEDIA = "Interface\\AddOns\\FloatingMap\\Media\\"
 local DISC, CORNER, SHADOW = MEDIA .. "disc", MEDIA .. "corner", MEDIA .. "shadow"
@@ -36,24 +41,27 @@ local RIM = 1.5       -- the brass rim
 local INSET = 5       -- the map inside the box (its corners must sit inside the rounding: >= 0.3 R)
 local SHADOW_OUT, SHADOW_DOWN, SHADOW_A = 14, 3, 0.55
 local LABEL_W, LINE_W = 56, 150
+local STEP = 0.05     -- a wheel notch, an L1 / R1 press
 
 local db
 local map, sc                 -- WorldMapFrame, its ScrollContainer
 local card, top, box          -- under the map (shadow, rim), over it (corners, name, lines), the box
+local vault                   -- a hidden frame: other addons' controls wait in it while it's a card
 local active = false          -- floating now
 local placing = false         -- placing it ourselves (our own hooks keep still)
 local pending = false         -- something waited out a fight
 local settingAlpha = false
 local alpha = 1               -- the map's alpha now (ours, while floating)
 local barsAlpha = 0
-local scPoints                -- the ScrollContainer's own anchors, to give back
-local chrome = {}             -- Blizzard's frames hidden while floating
-local wanted = {}             -- ... and whether Blizzard had each shown
-local ourHide = false
-local clampWas
+local was                     -- the map as it was before it floated: given back exactly
+local hid = {}                -- Blizzard's frames we hid (to show again)
+local footerAlpha             -- Blizzard's pad footer: faded, never hidden (its bindings stay)
+local aside = {}              -- controls set aside: frame -> { parent, level }
 local dragging                -- the line being dragged
 local moving, sizing = false, false   -- the card being dragged or sized
 local lines = {}
+local chosen = 1              -- the line the pad moves
+local catcher                 -- takes the pad's buttons while the card has pad focus
 
 local function Fighting() return InCombatLockdown and InCombatLockdown() end
 local function Locked() return Fighting() and map and map:IsProtected() end
@@ -66,11 +74,16 @@ end
 local function Maximized() return map and map.IsMaximized and map:IsMaximized() end
 local function LogShown() return map and map.QuestLog and map.QuestLog:IsShown() end
 
--- Floating, or will as it opens: OpenMap reads this and leaves the window alone
+-- A card now, or will be as it opens: OpenMap and Forever Windows read this and leave the
+-- window alone
 function API.OwnsWindow()
     return (db and db.on and map and not Maximized() and not LogShown() and not InPvP()) and true or false
 end
 function API.IsActive() return active end
+
+---------------------------------------------------------------------------
+-- Drawing bits
+---------------------------------------------------------------------------
 
 ---------------------------------------------------------------------------
 -- Drawing bits
@@ -144,6 +157,15 @@ end
 ---------------------------------------------------------------------------
 -- The lines under the map: opacity, and the share kept while moving
 ---------------------------------------------------------------------------
+local padOn = false           -- the card has pad focus (the lines say which one the pad moves)
+
+-- a pad button's name as the game shows it, else ours
+local function Key(key, fallback)
+    local ok, text = pcall(GetBindingText, key)
+    if ok and type(text) == "string" and text ~= "" and text ~= key then return text end
+    return fallback
+end
+
 local function DrawLine(row)
     local v = db[row.key]
     local f = P.Frac(v, row.lo, row.hi)
@@ -151,7 +173,13 @@ local function DrawLine(row)
     row.bead:ClearAllPoints()
     row.bead:SetPoint("CENTER", row, "LEFT", LABEL_W + LINE_W * f, 0)
     row.value:SetText(P.Percent(v))
+    local lit = padOn and row.index == chosen
+    local c = lit and WISE or MIST
+    row.label:SetTextColor(c[1], c[2], c[3])
+    row.hint:SetText(padOn and (lit and (Key("PADLSHOULDER", "L1") .. "  " .. Key("PADRSHOULDER", "R1"))
+        or Key("PADDUP", "Up")) or "")
 end
+local function DrawLines() for _, row in ipairs(lines) do DrawLine(row) end end
 
 local function SetValue(row, v)
     db[row.key] = P.Clamp(v, row.lo, row.hi)
@@ -190,6 +218,9 @@ local function Line(key, label, range, y)
     row.value = row:CreateFontString(nil, "OVERLAY")
     Ink(row.value, TITLE_FONT, 12, PARCHMENT)
     row.value:SetPoint("LEFT", row, "LEFT", LABEL_W + LINE_W + 10, 0)
+    row.hint = row:CreateFontString(nil, "OVERLAY")
+    Ink(row.hint, BODY_FONT, 10, MIST)
+    row.hint:SetPoint("LEFT", row.value, "RIGHT", 12, 0)
     row:EnableMouse(true)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseDown", function(self, button)
@@ -197,8 +228,9 @@ local function Line(key, label, range, y)
     end)
     row:SetScript("OnMouseUp", function() dragging = nil end)
     row:SetScript("OnHide", function(self) if dragging == self then dragging = nil end end)
-    row:SetScript("OnMouseWheel", function(self, delta) SetValue(self, db[self.key] + delta * 0.05) end)
+    row:SetScript("OnMouseWheel", function(self, delta) SetValue(self, db[self.key] + delta * STEP) end)
     lines[#lines + 1] = row
+    row.index = #lines
     DrawLine(row)
     return row
 end
@@ -207,6 +239,39 @@ local function DragLine(row)
     local x = GetCursorPosition() / row:GetEffectiveScale() - (row:GetLeft() or 0) - LABEL_W
     SetValue(row, P.ValueAt(x, LINE_W, row.lo, row.hi))
 end
+
+---------------------------------------------------------------------------
+-- The pad: D-pad up picks a line, L1 / R1 move it. Only while the card has the pad's focus,
+-- out of a fight; every other press passes on to the game (as MimezuPad's catcher)
+---------------------------------------------------------------------------
+local catching = false
+local function Catch(on, force)
+    if not catcher or on == catching then return end
+    if Fighting() and not force then return end
+    catching = on
+    if on then catcher:SetPropagateKeyboardInput(true) end
+    catcher:EnableGamePadButton(on)
+end
+
+-- (this press stops here; from the next frame on, presses pass again)
+local function StopPress()
+    catcher:SetPropagateKeyboardInput(false)
+    C_Timer.After(0, function() if not Fighting() and catcher then catcher:SetPropagateKeyboardInput(true) end end)
+end
+
+local function PadPress(button)
+    if not (active and padOn) or Fighting() then return end
+    if button == "PADDUP" then
+        chosen = chosen % #lines + 1
+        DrawLines()
+        StopPress()
+    elseif button == "PADLSHOULDER" or button == "PADRSHOULDER" then
+        local row = lines[chosen]
+        SetValue(row, db[row.key] + (button == "PADRSHOULDER" and STEP or -STEP))
+        StopPress()
+    end
+end
+ns.PadPress = PadPress   -- (tests)
 
 ---------------------------------------------------------------------------
 -- Moving and sizing
@@ -254,14 +319,13 @@ end
 local function StartMove()
     if not active or Locked() then return end
     map:SetMovable(true)
-    map:SetClampedToScreen(true)
     map:StartMoving()
     moving = true
 end
 
 local function StopMove()
     if not moving then return end
-    moving = nil
+    moving = false
     map:StopMovingOrSizing()
     map:SetUserPlaced(false)          -- (ours to remember, not the layout cache's)
     Save()
@@ -284,7 +348,7 @@ end
 
 local function StopSize()
     if not sizing then return end
-    sizing = nil
+    sizing = false
     map:StopMovingOrSizing()
     map:SetUserPlaced(false)
     Save()
@@ -351,7 +415,7 @@ end
 
 local function PadFocus()
     return InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()
-        and map.IsMapFocused and map:IsMapFocused() or false
+        and map.IsMapFocused and map:IsMapFocused() and true or false
 end
 
 local clock = 0
@@ -362,22 +426,27 @@ local function Tick(_, dt)
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then dragging = nil
         else DragLine(dragging) end
     end
+    local pad = PadFocus()
+    if pad ~= padOn then padOn = pad DrawLines() end
+    Catch(pad and not Fighting())
     local hovered = map:IsMouseOver() or dragging ~= nil
-    alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered), dt, 5)
+    alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered or pad), dt, 5)
     SetMapAlpha(alpha)
-    local show = hovered or PadFocus() or sizing or moving
+    local show = hovered or pad or sizing or moving
     barsAlpha = P.Step(barsAlpha, show and 1 or 0, dt, show and 10 or 4)
     local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
     for _, row in ipairs(lines) do
         row:SetAlpha(barsAlpha)
         row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
-        row.glow:SetAlpha((0.20 + 0.25 * breath))
+        row.glow:SetAlpha(0.20 + 0.25 * breath)
     end
 end
 
 local function Build()
     sc = map.ScrollContainer
     local level = sc:GetFrameLevel()
+    vault = CreateFrame("Frame", nil, map)
+    vault:Hide()
     -- under the map: the shadow, the brass rim, the dark box
     card = CreateFrame("Frame", nil, map)
     card:SetAllPoints(map)
@@ -420,67 +489,107 @@ local function Build()
     Line("moving", "Moving", P.MOVING, -22)
     for _, row in ipairs(lines) do row:SetAlpha(0) end
     Grips()
+    catcher = CreateFrame("Frame", nil, top)
+    catcher:SetAllPoints(top)
+    catcher:EnableMouse(false)
+    catcher:SetScript("OnGamePadButtonDown", function(_, button) PadPress(button) end)
     top:SetScript("OnUpdate", Tick)
     top:Hide()
 end
 
 ---------------------------------------------------------------------------
--- Blizzard's frames hidden while floating, given back after
+-- Blizzard's frames: hidden while it's a card (kept hidden if anything shows them), shown again
+-- as it stops. The pad's footer is only faded: hiding it would drop the map's pad bindings
 ---------------------------------------------------------------------------
-local function Chrome()
-    local list = { map.BorderFrame, map.BorderFrame and map.BorderFrame.Bg, map.NavBar, map.SidePanelToggle,
-        map.worldMapFooter }
+local hooked = {}
+local function ChromeList()
+    local list = { map.BorderFrame, map.BorderFrame and map.BorderFrame.Bg, map.NavBar, map.SidePanelToggle }
     for _, f in ipairs(map.overlayFrames or {}) do list[#list + 1] = f end
-    for _, f in ipairs(list) do
-        if type(f) == "table" and f.Hide and not chrome[f] then
-            chrome[f] = true
-            if f.HookScript then
+    return list
+end
+
+local function HideChrome()
+    for _, f in ipairs(ChromeList()) do
+        if type(f) == "table" and type(f.Hide) == "function" then
+            if not hooked[f] and type(f.HookScript) == "function" then
+                hooked[f] = true
                 f:HookScript("OnShow", function(self)
-                    if not active then return end
-                    wanted[self] = true
-                    ourHide = true
-                    self:Hide()
-                    ourHide = false
+                    if active then hid[self] = true self:Hide() end
                 end)
-                f:HookScript("OnHide", function(self) if active and not ourHide then wanted[self] = false end end)
             end
+            if f:IsShown() then hid[f] = true f:Hide() end
+        end
+    end
+    local footer = map.worldMapFooter
+    if type(footer) == "table" and type(footer.SetAlpha) == "function" then
+        footerAlpha = footer:GetAlpha()
+        footer:SetAlpha(0)
+    end
+end
+
+local function ShowChrome()
+    -- (each on its own: one that fails must not keep the rest hidden)
+    for f in pairs(hid) do pcall(f.Show, f) end
+    wipe(hid)
+    local footer = map.worldMapFooter
+    if footerAlpha and type(footer) == "table" then pcall(footer.SetAlpha, footer, footerAlpha) end
+    footerAlpha = nil
+    if map.RefreshOverlayFrames then pcall(map.RefreshOverlayFrames, map) end
+end
+
+---------------------------------------------------------------------------
+-- Other addons' controls over the map: set aside in the vault while it's a card, given back
+-- to their own parents as it stops (their own shown / hidden choice untouched)
+---------------------------------------------------------------------------
+local function Controls()
+    local list = {}
+    for _, f in ipairs(_G.FloatingMapControls) do list[#list + 1] = f end
+    -- Mastercraft's Nodes button (its buttons' labels shrink to fit them: label.mcFitTo)
+    for _, parent in ipairs({ sc, map }) do
+        for _, f in ipairs({ parent:GetChildren() }) do
+            if type(f.label) == "table" and f.label.mcFitTo == f then list[#list + 1] = f end
+        end
+    end
+    return list
+end
+
+local function SetAside()
+    for _, f in ipairs(Controls()) do
+        if type(f) == "table" and type(f.SetParent) == "function" and not aside[f]
+            and (not f.IsProtected or not f:IsProtected()) then
+            aside[f] = { parent = f:GetParent(), level = f:GetFrameLevel() }
+            f:SetParent(vault)
         end
     end
 end
 
-local function HideChrome()
-    Chrome()
-    ourHide = true
-    for f in pairs(chrome) do
-        wanted[f] = f:IsShown()
-        f:Hide()
+local function GiveBack()
+    for f, rec in pairs(aside) do
+        pcall(f.SetParent, f, rec.parent)
+        pcall(f.SetFrameLevel, f, rec.level)
     end
-    ourHide = false
-end
-
-local function ShowChrome()
-    for f in pairs(chrome) do
-        if wanted[f] then f:Show() end
-    end
-    wipe(wanted)
-    -- (Blizzard settles its own buttons for the map shown)
-    if map.RefreshOverlayFrames then map:RefreshOverlayFrames() end
+    wipe(aside)
 end
 
 ---------------------------------------------------------------------------
--- Floating on and off, as the map's state asks
+-- A card, and back: everything changed is given back exactly
 ---------------------------------------------------------------------------
+local function Snapshot()
+    was = { points = {}, sc = {}, w = map:GetWidth(), h = map:GetHeight(), scale = map:GetScale(),
+        clamped = map:IsClampedToScreen(), insets = { map:GetClampRectInsets() },
+        movable = map:IsMovable(), resizable = map:IsResizable() }
+    for i = 1, map:GetNumPoints() do was.points[i] = { map:GetPoint(i) } end
+    for i = 1, sc:GetNumPoints() do was.sc[i] = { sc:GetPoint(i) } end
+end
+
 local function Activate()
     if Locked() then pending = true return end
     if not active then
         if not card then Build() end
+        Snapshot()
         active = true
-        if not scPoints then
-            scPoints = {}
-            for i = 1, sc:GetNumPoints() do scPoints[i] = { sc:GetPoint(i) } end
-        end
-        clampWas = map:IsClampedToScreen()
         HideChrome()
+        SetAside()
         placing = true
         sc:ClearAllPoints()
         sc:SetPoint("TOPLEFT", map, "TOPLEFT", PAD + INSET, -(TOP + INSET))
@@ -491,7 +600,7 @@ local function Activate()
         card:Show()
         top:Show()
         UpdateTitle()
-        for _, row in ipairs(lines) do DrawLine(row) end
+        DrawLines()
     end
     Place()
     Refit()
@@ -504,29 +613,39 @@ local function Deactivate()
     dragging = nil
     StopMove()
     StopSize()
+    Catch(false, true)
+    padOn = false
     card:Hide()
     top:Hide()
     placing = true
-    if scPoints then
+    local ok, err = pcall(function()
         sc:ClearAllPoints()
-        for _, p in ipairs(scPoints) do sc:SetPoint(unpack(p)) end
-    end
-    map:SetClampRectInsets(0, 0, 0, 0)
-    map:SetClampedToScreen(clampWas and true or false)
-    -- (Blizzard's own size for the state it's in; OpenMap puts its own back after, from its hooks)
-    if not Maximized() and map.minimizedWidth and map.minimizedHeight then
-        map:SetSize(map.minimizedWidth + (LogShown() and map.questLogWidth or 0), map.minimizedHeight)
-    end
+        for _, p in ipairs(was.sc) do sc:SetPoint(unpack(p)) end
+        map:SetClampRectInsets(unpack(was.insets))
+        map:SetClampedToScreen(was.clamped and true or false)
+        map:SetMovable(was.movable and true or false)
+        map:SetResizable(was.resizable and true or false)
+        if math.abs((map:GetScale() or 1) - (was.scale or 1)) > 0.001 then map:SetScale(was.scale or 1) end
+        -- (its size before; wider by the log if the log came: Blizzard widened it as it opened)
+        if not Maximized() then
+            map:SetSize(was.w + (LogShown() and (map.questLogWidth or 0) or 0), was.h)
+        end
+        if #was.points > 0 then
+            map:ClearAllPoints()
+            for _, p in ipairs(was.points) do map:SetPoint(unpack(p)) end
+        end
+    end)
     placing = false
     ShowChrome()
+    GiveBack()
     SetMapAlpha(1)
-    if map.UpdateSpacerFrameAnchoring then map:UpdateSpacerFrameAnchoring() end
-    Refit()
+    pcall(Refit)
+    if not ok and geterrorhandler then geterrorhandler()(err) end
 end
 
 local function Refresh()
-    if not map or not map:IsShown() then return end
-    if API.OwnsWindow() then Activate() else Deactivate() end
+    if not map then return end
+    if map:IsShown() and API.OwnsWindow() then Activate() else Deactivate() end
 end
 
 -- M opens it floating: the map windowed, no log (Blizzard reads these as it opens)
@@ -539,8 +658,7 @@ end
 local function Hook()
     map:HookScript("OnShow", Refresh)
     map:HookScript("OnHide", function()
-        StopMove()
-        StopSize()
+        Refresh()             -- (closed: back to Blizzard's map, as it was)
         KeepCVars()
     end)
     if map.QuestLog then
@@ -549,7 +667,7 @@ local function Hook()
     end
     if map.Maximize then hooksecurefunc(map, "Maximize", Refresh) end
     if map.Minimize then hooksecurefunc(map, "Minimize", Refresh) end
-    -- Blizzard's layout, or anything else, placing or sizing the map: put back
+    -- Blizzard's layout, or anything else, placing or sizing the card: put back
     local function Hold()
         if active and not placing and not moving and not sizing and map:IsShown() then Place() end
     end
@@ -558,19 +676,10 @@ local function Hook()
     for _, m in ipairs({ "SetSize", "SetWidth", "SetHeight", "SetScale", "SetPoint" }) do
         if map[m] then hooksecurefunc(map, m, Hold) end
     end
-    hooksecurefunc(map, "SetAlpha", function(self)
+    hooksecurefunc(map, "SetAlpha", function()
         if active and not settingAlpha then SetMapAlpha(alpha) end
     end)
     if map.OnMapChanged then hooksecurefunc(map, "OnMapChanged", function() if active then UpdateTitle() end end) end
-    if map.RefreshOverlayFrames then
-        hooksecurefunc(map, "RefreshOverlayFrames", function()
-            if not active then return end
-            Chrome()
-            ourHide = true
-            for f in pairs(chrome) do if f:IsShown() then wanted[f] = true f:Hide() end end
-            ourHide = false
-        end)
-    end
 end
 
 ---------------------------------------------------------------------------
@@ -595,7 +704,6 @@ function API.SetOn(on)
         if Fighting() then pending = true
         else
             HideUIPanel(map)
-            if not on then Deactivate() end
             if ToggleWorldMap then ToggleWorldMap() else ShowUIPanel(map) end
         end
     end
@@ -614,7 +722,7 @@ SlashCmdList.FLOATINGMAP = function(msg)
     if msg == "reset" then
         db.w, db.h, db.place = P.DEFAULTS.w, P.DEFAULTS.h, false
         db.opacity, db.moving = P.DEFAULTS.opacity, P.DEFAULTS.moving
-        for _, row in ipairs(lines) do DrawLine(row) end
+        if top then DrawLines() end
         if active then Place() Refit() end
         print("|cfff5cc6bFloating Map|r reset")
     elseif msg == "on" then API.SetOn(true)
@@ -629,6 +737,7 @@ local events = CreateFrame("Frame")
 local function Setup()
     if map or not WorldMapFrame or not WorldMapFrame.ScrollContainer then return end
     map = WorldMapFrame
+    sc = map.ScrollContainer
     Hook()
     -- (the game's own choice before floating, to give back when it's turned off)
     if db.on and type(db.cvars) ~= "table" then
@@ -641,6 +750,7 @@ end
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 events:SetScript("OnEvent", function(_, event, name)
@@ -652,13 +762,15 @@ events:SetScript("OnEvent", function(_, event, name)
         if db and (name == ADDON or name == "Blizzard_WorldMap") then Setup() end
     elseif event == "PLAYER_LOGIN" then
         Setup()
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        Catch(false, true)    -- (still out of lockdown here: the last moment to let go of the pad)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if pending then
             pending = false
             if map and not map:IsShown() then KeepCVars() end
             Refresh()
         end
-    elseif map and map:IsShown() and not Fighting() then
+    elseif map and not Fighting() then
         Refresh()          -- (into or out of a battleground)
     end
 end)

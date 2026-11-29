@@ -2,14 +2,19 @@
 
 The M map as a clean floating card: just the map, in a rounded frame with a soft shadow.
 
-- No border, title bar, buttons or quest list. Quest areas, pins and everything OpenMap draws stay.
+- No border, title bar, buttons or quest list. Quest areas, pins and what OpenMap draws stay.
+- Other addons' buttons over the map stay off the card (OpenMap's tabs, favourites,
+  coordinates and menus; Mastercraft's Nodes button).
 - The zone's name above it, in the flight line's style (Gamepad Companion).
-- Hover it (or give it pad focus): two thin gold lines under it.
+- Hover it, or give it pad focus: two thin gold lines under it.
   - **Opacity**
   - **Moving**: how much stays while you move
-- Drag the name to move it. Drag any edge or corner to size it.
+- Mouse: drag the name to move it, any edge or corner to size it, a line or its wheel to set it.
+- Pad: D-pad up picks a line, L1 / R1 move it.
 
-L still opens Blizzard's map with the quest log. Full screen and battlegrounds keep Blizzard's map.
+L opens Blizzard's map with the quest log, unchanged: everything is put back as the card
+leaves and each time the map closes. Forever Windows and OpenMap keep laying it out.
+Full screen and battlegrounds keep Blizzard's map too.
 
 ## Commands
 
@@ -23,7 +28,8 @@ Key binding: Floating map (Key Bindings > AddOns).
 ## Limits
 
 - Not placed, sized or switched in combat (the map holds a protected pin). Done when the fight ends.
-- OpenMap needs its small local change (`Map/Window.lua`, `Map/Nav.lua`, marked "local change"), or the two fight over the window. An OpenMap update removes it.
+- OpenMap needs its local change (lines marked "local change" in `Map/`), or it fights over the
+  window and its buttons stay on the card. An OpenMap update removes it.
 
 ## Tests
 
