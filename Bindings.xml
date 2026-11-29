@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="FLOATINGMAP_TOGGLE" header="FLOATINGMAP" category="ADDONS">
+		FloatingMap_Toggle()
+	</Binding>
+</Bindings>
