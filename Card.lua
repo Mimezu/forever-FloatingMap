@@ -11,6 +11,8 @@
 -- quest areas are drawn by a QuestPOIFrame of our own. Its own frames only, so it shows and hides
 -- in combat too. The pad: its cursor (point at a line, A) as the mouse.
 -- Open it: its key binding, /fmap, or Gamepad Companion's Choose > Windows > Floating map.
+-- Frame Gambit knows it (FloatingMapCard): a rule there fades the whole card; its own lines
+-- fade what's inside, so the two multiply and never fight over one alpha.
 local ADDON, ns = ...
 local P = ns.P
 
@@ -39,7 +41,8 @@ local STEP = 0.05     -- a wheel notch on a line
 local ZOOM_STEP = 1.2 -- a wheel notch on the map
 
 local db
-local card, box, view, art, marks   -- the card, its box, the clipped view, the zone's art, the marks over it
+local card, body                    -- the card (its alpha is Frame Gambit's, when it has a rule), all of it inside (ours)
+local box, view, art, marks         -- its box, the clipped view, the zone's art, the marks over it
 local blob                          -- our QuestPOIFrame (nil: the client has none)
 local arrow
 local lines = {}
@@ -353,7 +356,7 @@ local function SetValue(row, v)
 end
 
 local function Line(key, label, range, y)
-    local row = CreateFrame("Frame", nil, card)
+    local row = CreateFrame("Frame", nil, body)
     row:SetSize(LABEL_W + LINE_W + 44, 16)
     row:SetPoint("TOPLEFT", box, "BOTTOMLEFT", R - 2, y)
     row.key, row.lo, row.hi = key, range[1], range[2]
@@ -460,8 +463,8 @@ local GRIPS = {
 local function Grips()
     for _, g in ipairs(GRIPS) do
         local point, w, h = g[1], g[2], g[3]
-        local f = CreateFrame("Frame", nil, card)
-        f:SetFrameLevel(card:GetFrameLevel() + 20)
+        local f = CreateFrame("Frame", nil, body)
+        f:SetFrameLevel(body:GetFrameLevel() + 20)
         local sx = point:find("LEFT") and -1 or point:find("RIGHT") and 1 or 0
         local sy = point:find("TOP") and 1 or point:find("BOTTOM") and -1 or 0
         if w > 0 and h > 0 then
@@ -510,7 +513,7 @@ local function Tick(_, dt)
     Layout()
     local hovered = card:IsMouseOver() or dragging ~= nil or moving or sizing
     alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered), dt, 5)
-    card:SetAlpha(alpha)
+    body:SetAlpha(alpha)
     barsAlpha = P.Step(barsAlpha, hovered and 1 or 0, dt, hovered and 10 or 4)
     local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
     for _, row in ipairs(lines) do
@@ -528,16 +531,19 @@ local function Build()
     card:SetResizable(true)
     card:SetClampedToScreen(true)
     card:EnableMouse(false)
-    -- (drawn whole, then faded whole: overlaps don't show through at a low opacity)
-    if card.SetIsFrameBuffer then pcall(card.SetIsFrameBuffer, card, true) end
     card:Hide()
-    box = CreateFrame("Frame", nil, card)
+    -- everything inside: our opacity and moving fade on it, under any Frame Gambit rule on the card
+    -- (drawn whole, then faded whole: overlaps don't show through at a low opacity)
+    body = CreateFrame("Frame", nil, card)
+    body:SetAllPoints(card)
+    if body.SetIsFrameBuffer then pcall(body.SetIsFrameBuffer, body, true) end
+    box = CreateFrame("Frame", nil, body)
     box:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, -TOP)
     box:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -PAD, PAD + BARS)
     -- the shadow, the brass rim, the dark box
-    Shadow(card, box)
-    RoundRect(card, box, "BACKGROUND", 0, 0, R, BRASS, 0.95)
-    RoundRect(card, box, "BACKGROUND", 1, RIM, R - RIM, DARK, 1)
+    Shadow(body, box)
+    RoundRect(body, box, "BACKGROUND", 0, 0, R, BRASS, 0.95)
+    RoundRect(body, box, "BACKGROUND", 1, RIM, R - RIM, DARK, 1)
     -- the map, clipped to the box (inset), its corners rounded over it
     view = CreateFrame("Frame", nil, box)
     view:SetPoint("TOPLEFT", box, "TOPLEFT", INSET, -INSET)
@@ -587,11 +593,11 @@ local function Build()
         t:SetPoint(corner, box, corner, s[1] * INSET, s[2] * INSET)
     end
     -- the zone's name; its band moves the card too
-    card.title = card:CreateFontString(nil, "OVERLAY")
+    card.title = body:CreateFontString(nil, "OVERLAY")
     Ink(card.title, TITLE_FONT, 18, PARCHMENT)
     card.title:SetPoint("BOTTOMLEFT", box, "TOPLEFT", R - 2, 7)
     card.title:SetPoint("RIGHT", box, "TOPRIGHT", -R, 0)
-    local handle = CreateFrame("Frame", nil, card)
+    local handle = CreateFrame("Frame", nil, body)
     handle:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, 0)
     handle:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 2)
     handle:EnableMouse(true)
@@ -615,7 +621,7 @@ function API.Show()
     if not card then Build() end
     dirty.map, dirty.quests = true, true
     alpha = db.opacity
-    card:SetAlpha(alpha)
+    body:SetAlpha(alpha)
     card:Show()
     db.shown = true
 end

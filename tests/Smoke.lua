@@ -98,6 +98,8 @@ local card = FloatingMapCard
 assert(card and card:IsShown(), "opens")
 local cw, ch = ns.P.CardSize(520, 340)
 assert(card.w == cw and card.h == ch, "card size")
+local body
+for _, f in ipairs(frames) do if f.parent == card and body == nil and f.kind == "Frame" then body = f end end
 for _ = 1, 3 do card.scripts.OnUpdate(card, 1 / 60) end
 assert(card.title.text == "Hillsbrad Foothills", "the zone's name")
 local tiles, overlays = 0, 0
@@ -117,10 +119,14 @@ assert(arrow and arrow.shown and rawget(arrow, "rotation") == 1.5, "you, facing"
 -- opacity, moving
 MOUSE_OVER, MOVING = false, true
 for _ = 1, 120 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(math.abs(card.alpha - 0.8 * 0.6) < 0.02, "faded while moving: " .. card.alpha)
+assert(math.abs(body.alpha - 0.8 * 0.6) < 0.02, "faded while moving: " .. body.alpha)
+assert(card.alpha == 1, "the card's own alpha left to Frame Gambit")
 MOUSE_OVER = true
 for _ = 1, 120 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(math.abs(card.alpha - 0.8) < 0.02, "mouse on it: its opacity")
+assert(math.abs(body.alpha - 0.8) < 0.02, "mouse on it: its opacity")
+card:SetAlpha(0.5)   -- (a Frame Gambit rule)
+card.scripts.OnUpdate(card, 1 / 60)
+assert(card.alpha == 0.5, "a Frame Gambit rule on the card is never overwritten")
 local rows = {}
 for _, f in ipairs(frames) do local k = rawget(f, "key") if k then rows[k] = f end end
 rows.opacity.scripts.OnMouseDown(rows.opacity, "LeftButton")
