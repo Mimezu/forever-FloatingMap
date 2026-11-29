@@ -1,11 +1,11 @@
 ## Interface: 16001
 ## Title: |cfff5cc6bFloating|rMap
-## Notes: The M map as a clean floating card: just the map, the zone's name, opacity. /fmap
+## Notes: A floating map card of its own: the zone, your quests, you. Blizzard's map untouched. /fmap
 ## Author: Mimezu
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: FloatingMapDB
-## OptionalDeps: Blizzard_WorldMap
 ## Category: Mimezu's Suite
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 
-Parked.lua
+Pure.lua
+Card.lua

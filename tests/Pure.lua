@@ -14,15 +14,15 @@ end
 
 -- Fill: defaults, and nonsense put right
 local db = P.Fill(nil)
-eq(db.on, true, "on by default")
-eq(db.w, 760, "w"); eq(db.h, 500, "h"); eq(db.place, false, "no place")
+eq(db.shown, false, "closed by default"); eq(db.zoom, 1, "zoom")
+eq(db.w, 520, "w"); eq(db.h, 340, "h"); eq(db.place, false, "no place")
 eq(db.opacity, 1, "opacity"); eq(db.moving, 0.6, "moving")
 db = P.Fill({ w = 10, h = 1e9, opacity = 0, moving = 5, place = { "CENTER", "CENTER", 0 / 0, 4 } })
 eq(db.w, P.MIN_W, "w clamped up"); eq(db.h, 3000, "h clamped down")
 eq(db.opacity, 0.2, "opacity floor"); eq(db.moving, 1, "moving ceiling")
 eq(db.place, false, "NaN place dropped")
-db = P.Fill({ on = false, place = { "TOPLEFT", "BOTTOMLEFT", 12, 300 } })
-eq(db.on, false, "off kept"); eq(db.place[3], 12, "place kept")
+db = P.Fill({ shown = true, on = true, place = { "TOPLEFT", "BOTTOMLEFT", 12, 300 } })
+eq(db.shown, true, "shown kept"); eq(db.on, nil, "old switch dropped"); eq(db.place[3], 12, "place kept")
 eq(P.Fill({ opacity = "x" }).opacity, 0.2, "junk opacity")
 
 -- the alpha wanted
@@ -49,5 +49,25 @@ local cw, ch = P.CardSize(760, 500)
 eq(cw, 760 + 2 * P.PAD, "card w"); eq(ch, 500 + P.TOP + P.BARS + P.PAD, "card h")
 local w, h = P.BoxSize(cw, ch)
 eq(w, 760, "box w"); eq(h, 500, "box h")
+
+-- the view: fills the box, centred on the player, never past the art's edges
+local s, l, t = P.View(500, 300, 1000, 600, 1, 0.5, 0.5)
+eq(s, 0.5, "fit scale"); eq(l, 0, "fit left"); eq(t, 0, "fit top")
+s, l, t = P.View(500, 300, 1000, 600, 2, 0.5, 0.5)
+eq(s, 1, "zoom 2"); eq(l, -250, "centred x"); eq(t, -150, "centred y")
+s, l, t = P.View(500, 300, 1000, 600, 2, 0, 0)
+eq(l, 0, "top-left corner clamps x"); eq(t, 0, "top-left corner clamps y")
+s, l, t = P.View(500, 300, 1000, 600, 2, 1, 1)
+eq(l, -500, "far corner clamps x"); eq(t, -300, "far corner clamps y")
+s = P.View(500, 500, 1000, 600, 1)
+eq(s, 500 / 600, "a tall box: fills the height")
+eq(P.View(500, 300, 1000, 600, 99), 2.0, "zoom capped at 4")
+-- explored overlay tiles
+local px, f = P.Tile(1, 2, 300, 256)
+eq(px, 256, "full tile"); eq(f, 1, "full file")
+px, f = P.Tile(2, 2, 300, 256)
+eq(px, 44, "partial tile"); eq(f, 44 / 64, "partial file share")
+px, f = P.Tile(2, 2, 512, 256)
+eq(px, 256, "exact: last tile full"); eq(f, 1, "exact: full file")
 
 print(("FloatingMap pure: %d checks ok"):format(n))

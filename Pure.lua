@@ -3,7 +3,7 @@ local _, ns = ...
 local P = {}
 ns.P = P
 
-P.DEFAULTS = { on = true, w = 760, h = 500, place = false, opacity = 1, moving = 0.6 }
+P.DEFAULTS = { shown = false, w = 520, h = 340, place = false, opacity = 1, moving = 0.6, zoom = 1 }
 P.MIN_W, P.MIN_H = 320, 200          -- the map's own box, smallest
 P.OPACITY = { 0.2, 1 }               -- the opacity line's ends
 P.MOVING = { 0.1, 1 }                -- the moving line's ends: a share of the opacity (never 0: an
@@ -23,11 +23,13 @@ function P.Fill(db)
     for k, v in pairs(P.DEFAULTS) do
         if db[k] == nil then db[k] = v end
     end
-    db.on = db.on and true or false
+    db.shown = db.shown and true or false
+    db.on = nil
     db.w = math.floor(P.Clamp(db.w, P.MIN_W, 4000) + 0.5)
     db.h = math.floor(P.Clamp(db.h, P.MIN_H, 3000) + 0.5)
     db.opacity = P.Clamp(db.opacity, P.OPACITY[1], P.OPACITY[2])
     db.moving = P.Clamp(db.moving, P.MOVING[1], P.MOVING[2])
+    db.zoom = P.Clamp(db.zoom, 1, 4)
     local p = db.place
     if type(p) ~= "table" or type(p[1]) ~= "string" or type(p[2]) ~= "string"
         or not tonumber(p[3]) or not tonumber(p[4]) or p[3] ~= p[3] or p[4] ~= p[4] then
@@ -68,3 +70,27 @@ function P.Percent(v) return ("%d%%"):format(math.floor((tonumber(v) or 0) * 100
 P.PAD, P.TOP, P.BARS = 18, 34, 42
 function P.CardSize(w, h) return w + 2 * P.PAD, h + P.TOP + P.BARS + P.PAD end
 function P.BoxSize(cw, ch) return cw - 2 * P.PAD, ch - P.TOP - P.BARS - P.PAD end
+
+-- The view: the zone's art (W x H) filling the box (vw x vh, no empty edges), zoomed, centred on
+-- the player (px, py: 0..1; nil: the zone's middle) as far as the art's edges allow.
+-- -> scale, left, top (the art's top left in the box, top downward positive)
+P.ZOOM = { 1, 4 }
+function P.View(vw, vh, W, H, zoom, px, py)
+    if not (W and H and W > 0 and H > 0 and vw > 0 and vh > 0) then return 1, 0, 0 end
+    local s = math.max(vw / W, vh / H) * P.Clamp(zoom or 1, P.ZOOM[1], P.ZOOM[2])
+    local cx, cy = (px or 0.5) * W * s, (py or 0.5) * H * s
+    local left = P.Clamp(vw / 2 - cx, vw - W * s, 0)
+    local top = P.Clamp(vh / 2 - cy, vh - H * s, 0)
+    return s, left, top
+end
+
+-- An explored overlay's tile: its size in art pixels and the share of its file used
+-- (the last row and column are partial; their files are the next power of two up)
+function P.Tile(k, count, total, tile)
+    if k < count then return tile, 1 end
+    local px = total % tile
+    if px == 0 then px = tile end
+    local file = 16
+    while file < px do file = file * 2 end
+    return px, px / file
+end

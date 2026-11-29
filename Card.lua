@@ -1,0 +1,679 @@
+-- FloatingMap: a floating map card of its own. A window of this addon's, drawn by its own code
+-- from the game's map data: the zone's art and the parts you've explored, your quests' areas and
+-- marks, you and your party, in a rounded rectangle with a soft shadow, in the flight line's manner
+-- (GamepadCompanion/Passage.lua): a thin brass rim, dark inside, the zone's name above it as in an
+-- old book, and under it, on hover, two thin gold lines: opacity, and how much of it stays while
+-- you move. Drag it anywhere to move it, any edge or corner to size it, the wheel to zoom.
+--
+-- Blizzard's world map (M, L) is never touched: none of its frames, settings or code, nor
+-- Blizzard's map canvas code (its gamepad cursor code ran on a canvas an addon made taints the
+-- pad). Only the game's map data is read (C_Map, C_MapExplorationInfo, C_QuestLog), and the
+-- quest areas are drawn by a QuestPOIFrame of our own. Its own frames only, so it shows and hides
+-- in combat too. The pad: its cursor (point at a line, A) as the mouse.
+-- Open it: its key binding, /fmap, or Gamepad Companion's Choose > Windows > Floating map.
+local ADDON, ns = ...
+local P = ns.P
+
+local API = {}
+FloatingMapAPI = API
+
+local MEDIA = "Interface\\AddOns\\FloatingMap\\Media\\"
+local DISC, CORNER, SHADOW = MEDIA .. "disc", MEDIA .. "corner", MEDIA .. "shadow"
+local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
+local BODY_FONT = "Fonts\\FRIZQT__.TTF"
+local ARROW = "Interface\\Minimap\\MinimapArrow"
+-- (Passage.lua's colours)
+local PARCHMENT = { 0.93, 0.86, 0.68 }
+local MIST = { 0.66, 0.74, 0.72 }
+local WISE = { 0.96, 0.80, 0.42 }
+local BRASS = { 0.62, 0.50, 0.30 }
+local DARK = { 0.04, 0.08, 0.11 }
+
+local PAD, TOP, BARS = P.PAD, P.TOP, P.BARS
+local R = 12          -- the box's corner radius
+local RIM = 1.5       -- the brass rim
+local INSET = 5       -- the map inside the box (its corners must sit inside the rounding: >= 0.3 R)
+local SHADOW_OUT, SHADOW_DOWN, SHADOW_A = 14, 3, 0.55
+local LABEL_W, LINE_W = 56, 150
+local STEP = 0.05     -- a wheel notch on a line
+local ZOOM_STEP = 1.2 -- a wheel notch on the map
+
+local db
+local card, box, view, art, marks   -- the card, its box, the clipped view, the zone's art, the marks over it
+local blob                          -- our QuestPOIFrame (nil: the client has none)
+local arrow
+local lines = {}
+local dragging                      -- the line being dragged
+local moving, sizing = false, false
+local alpha, barsAlpha = 1, 0
+local mapID, artW, artH             -- the zone shown, its art's size
+local tiles, overlays, questMarks, partyDots = {}, {}, {}, {}
+local dirty = { map = true, quests = true }
+
+---------------------------------------------------------------------------
+-- Drawing bits
+---------------------------------------------------------------------------
+local function Tex(parent, layer, sub, file, c, a)
+    local t = parent:CreateTexture(nil, layer, nil, sub)
+    if file then
+        t:SetTexture(file)
+        t:SetVertexColor(c[1], c[2], c[3], a or 1)
+    else
+        t:SetColorTexture(c[1], c[2], c[3], a or 1)
+    end
+    return t
+end
+
+local QUARTERS = {
+    TOPLEFT = { 0, 0.5, 0, 0.5 }, TOPRIGHT = { 0.5, 1, 0, 0.5 },
+    BOTTOMLEFT = { 0, 0.5, 0.5, 1 }, BOTTOMRIGHT = { 0.5, 1, 0.5, 1 },
+}
+local SIGN = { TOPLEFT = { 1, -1 }, TOPRIGHT = { -1, -1 }, BOTTOMLEFT = { 1, 1 }, BOTTOMRIGHT = { -1, 1 } }
+
+-- A filled rounded rectangle over rel, inset by d, radius r: four quarter discs and three bands
+-- (none overlapping, so a see-through colour stays even)
+local function RoundRect(parent, rel, layer, sub, d, r, c, a)
+    for corner, tc in pairs(QUARTERS) do
+        local t = Tex(parent, layer, sub, DISC, c, a)
+        t:SetTexCoord(tc[1], tc[2], tc[3], tc[4])
+        t:SetSize(r, r)
+        t:SetPoint(corner, rel, corner, SIGN[corner][1] * d, SIGN[corner][2] * d)
+    end
+    local mid = Tex(parent, layer, sub, nil, c, a)
+    mid:SetPoint("TOPLEFT", rel, "TOPLEFT", d, -d - r)
+    mid:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", -d, d + r)
+    local up = Tex(parent, layer, sub, nil, c, a)
+    up:SetPoint("TOPLEFT", rel, "TOPLEFT", d + r, -d)
+    up:SetPoint("BOTTOMRIGHT", rel, "TOPRIGHT", -d - r, -d - r)
+    local down = Tex(parent, layer, sub, nil, c, a)
+    down:SetPoint("TOPLEFT", rel, "BOTTOMLEFT", d + r, d + r)
+    down:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", -d - r, d)
+end
+
+-- The soft shadow under the box: a blurred disc cut in nine
+local function Shadow(parent, rel)
+    local k = SHADOW_OUT * 2
+    local function Piece(l, r, t, b)
+        local x = Tex(parent, "BACKGROUND", -8, SHADOW, { 0, 0, 0 }, SHADOW_A)
+        x:SetTexCoord(l, r, t, b)
+        return x
+    end
+    local o, dn = SHADOW_OUT, SHADOW_DOWN
+    local tl = Piece(0, 0.5, 0, 0.5); tl:SetSize(k, k); tl:SetPoint("TOPLEFT", rel, "TOPLEFT", -o, o - dn)
+    local tr = Piece(0.5, 1, 0, 0.5); tr:SetSize(k, k); tr:SetPoint("TOPRIGHT", rel, "TOPRIGHT", o, o - dn)
+    local bl = Piece(0, 0.5, 0.5, 1); bl:SetSize(k, k); bl:SetPoint("BOTTOMLEFT", rel, "BOTTOMLEFT", -o, -o - dn)
+    local br = Piece(0.5, 1, 0.5, 1); br:SetSize(k, k); br:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", o, -o - dn)
+    local t = Piece(0.49, 0.51, 0, 0.5); t:SetPoint("TOPLEFT", tl, "TOPRIGHT"); t:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
+    local b = Piece(0.49, 0.51, 0.5, 1); b:SetPoint("TOPLEFT", bl, "TOPRIGHT"); b:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
+    local l = Piece(0, 0.5, 0.49, 0.51); l:SetPoint("TOPLEFT", tl, "BOTTOMLEFT"); l:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
+    local r = Piece(0.5, 1, 0.49, 0.51); r:SetPoint("TOPLEFT", tr, "BOTTOMLEFT"); r:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
+    local m = Piece(0.49, 0.51, 0.49, 0.51); m:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT"); m:SetPoint("BOTTOMRIGHT", br, "TOPLEFT")
+end
+
+local function Ink(fs, font, size, c)
+    fs:SetFont(font, size, "")
+    fs:SetShadowColor(0, 0, 0, 0.9)
+    fs:SetShadowOffset(1, -1)
+    fs:SetTextColor(c[1], c[2], c[3])
+    fs:SetJustifyH("LEFT")
+    if fs.SetWordWrap then fs:SetWordWrap(false) end
+end
+
+-- textures from a list, made as needed; the rest hidden
+local function Take(list, i, parent, layer, sub)
+    local t = list[i]
+    if not t then
+        t = parent:CreateTexture(nil, layer, nil, sub)
+        list[i] = t
+    end
+    t:Show()
+    return t
+end
+local function HideFrom(list, i) for k = i, #list do list[k]:Hide() end end
+
+---------------------------------------------------------------------------
+-- The map: which zone, its art, the parts explored, the quests
+---------------------------------------------------------------------------
+local function HasArt(id)
+    local layers = id and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(id)
+    return layers and layers[1] and layers[1].layerWidth and layers[1].layerWidth > 0 and layers[1] or nil
+end
+
+-- the player's zone, or the nearest map up from it with art
+local function PlayerMap()
+    local id = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    for _ = 1, 6 do
+        if not id or HasArt(id) then return id end
+        local info = C_Map.GetMapInfo(id)
+        id = info and info.parentMapID ~= 0 and info.parentMapID or nil
+    end
+    return nil
+end
+
+local function DrawArt()
+    local layer = HasArt(mapID)
+    if not layer then
+        artW, artH = nil, nil
+        HideFrom(tiles, 1) HideFrom(overlays, 1)
+        return
+    end
+    artW, artH = layer.layerWidth, layer.layerHeight
+    art:SetSize(artW, artH)
+    local tw, th = layer.tileWidth, layer.tileHeight
+    local cols, rows = math.ceil(artW / tw), math.ceil(artH / th)
+    local files = C_Map.GetMapArtLayerTextures(mapID, 1) or {}
+    local n = 0
+    for row = 1, rows do
+        for col = 1, cols do
+            n = n + 1
+            local t = Take(tiles, n, art, "BACKGROUND", -7)
+            t:SetTexture(files[(row - 1) * cols + col], nil, nil, "TRILINEAR")
+            t:SetSize(tw, th)
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", art, "TOPLEFT", (col - 1) * tw, -(row - 1) * th)
+        end
+    end
+    HideFrom(tiles, n + 1)
+    -- the parts explored, over it
+    local explored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+        and C_MapExplorationInfo.GetExploredMapTextures(mapID) or {}
+    n = 0
+    for _, info in ipairs(explored) do
+        if not info.isShownByMouseOver then
+            local wide, tall = math.ceil(info.textureWidth / tw), math.ceil(info.textureHeight / th)
+            for j = 1, tall do
+                local ph, fh = P.Tile(j, tall, info.textureHeight, th)
+                for k = 1, wide do
+                    local pw, fw = P.Tile(k, wide, info.textureWidth, tw)
+                    n = n + 1
+                    local t = Take(overlays, n, art, "BACKGROUND", info.isDrawOnTopLayer and -5 or -6)
+                    t:SetTexture(info.fileDataIDs[(j - 1) * wide + k], nil, nil, "TRILINEAR")
+                    t:SetSize(pw, ph)
+                    t:SetTexCoord(0, fw, 0, fh)
+                    t:ClearAllPoints()
+                    t:SetPoint("TOPLEFT", art, "TOPLEFT", info.offsetX + tw * (k - 1), -(info.offsetY + th * (j - 1)))
+                end
+            end
+        end
+    end
+    HideFrom(overlays, n + 1)
+end
+
+local function QuestsShown() return not GetCVarBool or GetCVarBool("questPOI") ~= false end
+
+-- your quests here: their areas (the game draws them) and a mark each
+local questsHere = {}
+local function GatherQuests()
+    wipe(questsHere)
+    if not (mapID and artW and QuestsShown()) then return end
+    local list = C_QuestLog.GetQuestsOnMap and C_QuestLog.GetQuestsOnMap(mapID) or {}
+    for _, q in ipairs(list) do
+        if q.questID and q.x and q.y then
+            local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(q.questID) or false
+            questsHere[#questsHere + 1] = { id = q.questID, x = q.x, y = q.y, done = done }
+        end
+    end
+end
+
+local function DrawBlobs()
+    if not blob then return end
+    pcall(blob.DrawNone, blob)
+    if not (mapID and artW and QuestsShown()) then return end
+    pcall(blob.SetMapID, blob, mapID)
+    for _, q in ipairs(questsHere) do
+        if not q.done then pcall(blob.DrawBlob, blob, q.id, true) end
+    end
+end
+
+local function Refresh()
+    if dirty.map then
+        dirty.map = false
+        local id = PlayerMap()
+        local changed = id ~= mapID
+        mapID = id
+        local info = id and C_Map.GetMapInfo(id)
+        card.title:SetText(info and info.name or "")
+        DrawArt()
+        if blob then blob:SetSize(artW or 1, artH or 1) end
+        if changed then dirty.quests = true end
+    end
+    if dirty.quests then
+        dirty.quests = false
+        GatherQuests()
+        DrawBlobs()
+    end
+end
+
+---------------------------------------------------------------------------
+-- The view, every frame: the art placed, the marks, you, your party
+---------------------------------------------------------------------------
+local function PlayerAt(unit)
+    if not mapID then return nil end
+    local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, unit)
+    if not pos then return nil end
+    local x, y = pos:GetXY()
+    if not x or (x == 0 and y == 0) then return nil end
+    return x, y
+end
+
+local function Mark(t, vx, vy, vw, vh)
+    if vx < -8 or vy < -8 or vx > vw + 8 or vy > vh + 8 then t:Hide() return end
+    t:ClearAllPoints()
+    t:SetPoint("CENTER", view, "TOPLEFT", vx, -vy)
+    t:Show()
+end
+
+local function Layout()
+    local vw, vh = view:GetWidth(), view:GetHeight()
+    if not artW or not vw or vw <= 0 then
+        art:Hide() marks:Hide()
+        return
+    end
+    art:Show() marks:Show()
+    local px, py = PlayerAt("player")
+    local s, left, top = P.View(vw, vh, artW, artH, db.zoom, px, py)
+    art:SetScale(s)
+    art:ClearAllPoints()
+    art:SetPoint("TOPLEFT", view, "TOPLEFT", left / s, -top / s)
+    local function At(x, y) return left + x * artW * s, top + y * artH * s end
+    -- the quests: a gold bead where one is still to do, a gold "?" where it's done
+    for i, q in ipairs(questsHere) do
+        local m = questMarks[i]
+        if not m then
+            m = { ring = Tex(marks, "ARTWORK", 1, DISC, DARK, 0.9), dot = Tex(marks, "ARTWORK", 2, DISC, WISE, 1),
+                done = marks:CreateFontString(nil, "OVERLAY") }
+            m.ring:SetSize(11, 11)
+            m.dot:SetSize(7, 7)
+            Ink(m.done, TITLE_FONT, 16, WISE)
+            m.done:SetText("?")
+            questMarks[i] = m
+        end
+        local vx, vy = At(q.x, q.y)
+        if q.done then
+            m.ring:Hide() m.dot:Hide()
+            Mark(m.done, vx, vy, vw, vh)
+        else
+            m.done:Hide()
+            Mark(m.ring, vx, vy, vw, vh)
+            Mark(m.dot, vx, vy, vw, vh)
+        end
+    end
+    for i = #questsHere + 1, #questMarks do
+        local m = questMarks[i]
+        m.ring:Hide() m.dot:Hide() m.done:Hide()
+    end
+    -- your party: quiet dots
+    local n = 0
+    for i = 1, 4 do
+        local unit = "party" .. i
+        local x, y
+        if UnitExists and UnitExists(unit) then x, y = PlayerAt(unit) end
+        if x then
+            n = n + 1
+            local d = partyDots[n]
+            if not d then
+                d = Tex(marks, "ARTWORK", 3, DISC, MIST, 1)
+                d:SetSize(7, 7)
+                partyDots[n] = d
+            end
+            local vx, vy = At(x, y)
+            Mark(d, vx, vy, vw, vh)
+        end
+    end
+    for i = n + 1, #partyDots do partyDots[i]:Hide() end
+    -- you
+    if px then
+        local vx, vy = At(px, py)
+        Mark(arrow, vx, vy, vw, vh)
+        if GetPlayerFacing then
+            local facing = GetPlayerFacing()
+            if facing then arrow:SetRotation(facing) end
+        end
+    else
+        arrow:Hide()
+    end
+end
+
+---------------------------------------------------------------------------
+-- The lines under the map: opacity, and the share kept while moving
+---------------------------------------------------------------------------
+local function DrawLine(row)
+    local v = db[row.key]
+    local f = P.Frac(v, row.lo, row.hi)
+    row.flown:SetWidth(math.max(1, LINE_W * f))
+    row.bead:ClearAllPoints()
+    row.bead:SetPoint("CENTER", row, "LEFT", LABEL_W + LINE_W * f, 0)
+    row.value:SetText(P.Percent(v))
+end
+local function DrawLines() for _, row in ipairs(lines) do DrawLine(row) end end
+
+local function SetValue(row, v)
+    db[row.key] = P.Clamp(v, row.lo, row.hi)
+    DrawLine(row)
+end
+
+local function Line(key, label, range, y)
+    local row = CreateFrame("Frame", nil, card)
+    row:SetSize(LABEL_W + LINE_W + 44, 16)
+    row:SetPoint("TOPLEFT", box, "BOTTOMLEFT", R - 2, y)
+    row.key, row.lo, row.hi = key, range[1], range[2]
+    row.label = row:CreateFontString(nil, "OVERLAY")
+    Ink(row.label, BODY_FONT, 10, MIST)
+    row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.label:SetText(label)
+    row.way = Tex(row, "ARTWORK", 0, nil, MIST, 0.30)
+    row.way:SetSize(LINE_W, 1)
+    row.way:SetPoint("LEFT", row, "LEFT", LABEL_W, 0)
+    row.flown = Tex(row, "ARTWORK", 1, nil, WISE, 0.80)
+    row.flown:SetSize(1, 2)
+    row.flown:SetPoint("LEFT", row, "LEFT", LABEL_W, 0)
+    -- the ends: small rings, as a flight's stops
+    for i, at in ipairs({ 0, 1 }) do
+        local ring = Tex(row, "ARTWORK", 2, DISC, MIST, 0.9)
+        ring:SetSize(i == 2 and 8 or 6, i == 2 and 8 or 6)
+        ring:SetPoint("CENTER", row, "LEFT", LABEL_W + LINE_W * at, 0)
+        local hole = Tex(row, "ARTWORK", 3, DISC, DARK, 1)
+        hole:SetSize(i == 2 and 4 or 3, i == 2 and 4 or 3)
+        hole:SetPoint("CENTER", ring, "CENTER")
+    end
+    row.glow = Tex(row, "ARTWORK", 5, DISC, WISE, 0.35)
+    row.glow:SetBlendMode("ADD")
+    row.bead = Tex(row, "ARTWORK", 7, DISC, WISE, 1)
+    row.bead:SetSize(6, 6)
+    row.glow:SetPoint("CENTER", row.bead, "CENTER")
+    row.value = row:CreateFontString(nil, "OVERLAY")
+    Ink(row.value, TITLE_FONT, 12, PARCHMENT)
+    row.value:SetPoint("LEFT", row, "LEFT", LABEL_W + LINE_W + 10, 0)
+    row:EnableMouse(true)
+    row:EnableMouseWheel(true)
+    row:SetScript("OnMouseDown", function(self, button)
+        if button == "LeftButton" then dragging = self end
+    end)
+    row:SetScript("OnMouseUp", function() dragging = nil end)
+    row:SetScript("OnHide", function(self) if dragging == self then dragging = nil end end)
+    row:SetScript("OnMouseWheel", function(self, delta) SetValue(self, db[self.key] + delta * STEP) end)
+    lines[#lines + 1] = row
+    DrawLine(row)
+    return row
+end
+
+local function DragLine(row)
+    local x = GetCursorPosition() / row:GetEffectiveScale() - (row:GetLeft() or 0) - LABEL_W
+    SetValue(row, P.ValueAt(x, LINE_W, row.lo, row.hi))
+end
+
+---------------------------------------------------------------------------
+-- Moving and sizing
+---------------------------------------------------------------------------
+local function Save()
+    local point, _, relPoint, x, y = card:GetPoint(1)
+    if point then db.place = { point, relPoint, x, y } end
+    local w, h = P.BoxSize(card:GetWidth(), card:GetHeight())
+    db.w, db.h = math.floor(w + 0.5), math.floor(h + 0.5)
+end
+
+local function Place()
+    local cw, ch = P.CardSize(db.w, db.h)
+    card:SetSize(cw, ch)
+    local p = db.place or { "TOPRIGHT", "TOPRIGHT", -200, -120 }
+    card:ClearAllPoints()
+    card:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+    local side = math.max(0, cw - 140)
+    card:SetClampRectInsets(side, -side, 0, math.max(0, ch - TOP - 60))
+end
+
+local function StartMove()
+    card:StartMoving()
+    moving = true
+end
+local function StopMove()
+    if not moving then return end
+    moving = false
+    card:StopMovingOrSizing()
+    Save()
+end
+
+local function StartSize(point)
+    local cw, ch = P.CardSize(P.MIN_W, P.MIN_H)
+    local mw, mh = UIParent:GetWidth() + 2 * PAD, UIParent:GetHeight() + TOP + BARS
+    if card.SetResizeBounds then card:SetResizeBounds(cw, ch, mw, mh)
+    elseif card.SetMinResize then card:SetMinResize(cw, ch) card:SetMaxResize(mw, mh) end
+    card:StartSizing(point)
+    sizing = true
+end
+local function StopSize()
+    if not sizing then return end
+    sizing = false
+    card:StopMovingOrSizing()
+    Save()
+end
+
+local function Cursor(on)
+    if on then pcall(SetCursor, "UI_RESIZE_CURSOR") else pcall(ResetCursor) end
+end
+
+-- the edges and corners that size the card: a thin catch along each, mostly outside the box
+local GRIPS = {
+    { "BOTTOMRIGHT", 18, 18 }, { "BOTTOMLEFT", 18, 18 }, { "TOPRIGHT", 18, 18 }, { "TOPLEFT", 18, 18 },
+    { "RIGHT", 8, 0 }, { "LEFT", 8, 0 }, { "BOTTOM", 0, 8 },
+}
+local function Grips()
+    for _, g in ipairs(GRIPS) do
+        local point, w, h = g[1], g[2], g[3]
+        local f = CreateFrame("Frame", nil, card)
+        f:SetFrameLevel(card:GetFrameLevel() + 20)
+        local sx = point:find("LEFT") and -1 or point:find("RIGHT") and 1 or 0
+        local sy = point:find("TOP") and 1 or point:find("BOTTOM") and -1 or 0
+        if w > 0 and h > 0 then
+            f:SetSize(w, h)
+            f:SetPoint("CENTER", box, point, sx * 4, sy * 4)
+        elseif w > 0 then      -- a side
+            f:SetWidth(w)
+            f:SetPoint("TOP", box, "TOP" .. point, sx * 3, -R)
+            f:SetPoint("BOTTOM", box, "BOTTOM" .. point, sx * 3, R)
+        else                   -- the bottom
+            f:SetHeight(h)
+            f:SetPoint("LEFT", box, "BOTTOMLEFT", R, sy * 3)
+            f:SetPoint("RIGHT", box, "BOTTOMRIGHT", -R, sy * 3)
+        end
+        f:EnableMouse(true)
+        f:SetScript("OnEnter", function() Cursor(true) end)
+        f:SetScript("OnLeave", function() if not sizing then Cursor(false) end end)
+        f:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then StartSize(point) end end)
+        f:SetScript("OnMouseUp", function() StopSize() Cursor(false) end)
+        f:SetScript("OnHide", function() StopSize() end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- The card
+---------------------------------------------------------------------------
+local function IsMoving()
+    if IsPlayerMoving then return IsPlayerMoving() end
+    return GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0
+end
+
+local clock, since = 0, 0
+local function Tick(_, dt)
+    clock = clock + dt
+    since = since + dt
+    if dirty.map or dirty.quests then Refresh() end
+    -- (the zone can change without an event the card hears: checked now and then)
+    if since > 1 then
+        since = 0
+        if PlayerMap() ~= mapID then dirty.map = true end
+    end
+    if dragging then
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then dragging = nil
+        else DragLine(dragging) end
+    end
+    Layout()
+    local hovered = card:IsMouseOver() or dragging ~= nil or moving or sizing
+    alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered), dt, 5)
+    card:SetAlpha(alpha)
+    barsAlpha = P.Step(barsAlpha, hovered and 1 or 0, dt, hovered and 10 or 4)
+    local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
+    for _, row in ipairs(lines) do
+        row:SetAlpha(barsAlpha)
+        row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
+        row.glow:SetAlpha(0.20 + 0.25 * breath)
+    end
+end
+
+local function Build()
+    card = CreateFrame("Frame", "FloatingMapCard", UIParent)
+    card:SetFrameStrata("MEDIUM")
+    card:SetToplevel(true)
+    card:SetMovable(true)
+    card:SetResizable(true)
+    card:SetClampedToScreen(true)
+    card:EnableMouse(false)
+    -- (drawn whole, then faded whole: overlaps don't show through at a low opacity)
+    if card.SetIsFrameBuffer then pcall(card.SetIsFrameBuffer, card, true) end
+    card:Hide()
+    box = CreateFrame("Frame", nil, card)
+    box:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, -TOP)
+    box:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -PAD, PAD + BARS)
+    -- the shadow, the brass rim, the dark box
+    Shadow(card, box)
+    RoundRect(card, box, "BACKGROUND", 0, 0, R, BRASS, 0.95)
+    RoundRect(card, box, "BACKGROUND", 1, RIM, R - RIM, DARK, 1)
+    -- the map, clipped to the box (inset), its corners rounded over it
+    view = CreateFrame("Frame", nil, box)
+    view:SetPoint("TOPLEFT", box, "TOPLEFT", INSET, -INSET)
+    view:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -INSET, INSET)
+    view:SetClipsChildren(true)
+    view:EnableMouse(true)
+    view:EnableMouseWheel(true)
+    view:RegisterForDrag("LeftButton")
+    view:SetScript("OnDragStart", StartMove)
+    view:SetScript("OnDragStop", StopMove)
+    view:SetScript("OnMouseWheel", function(_, delta)
+        db.zoom = P.Clamp(db.zoom * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), P.ZOOM[1], P.ZOOM[2])
+    end)
+    art = CreateFrame("Frame", nil, view)
+    art:SetSize(1, 1)
+    local ok, poi = pcall(CreateFrame, "QuestPOIFrame", nil, art)
+    if ok and poi then
+        blob = poi
+        blob:SetPoint("TOPLEFT", art, "TOPLEFT")
+        blob:SetSize(1, 1)
+        pcall(function()
+            blob:SetFillTexture("Interface\\WorldMap\\UI-QuestBlob-Inside")
+            blob:SetBorderTexture("Interface\\WorldMap\\UI-QuestBlob-Outside")
+            blob:SetFillAlpha(110)
+            blob:SetBorderAlpha(170)
+            blob:SetBorderScalar(1.0)
+        end)
+        if blob.EnableMouse then blob:EnableMouse(false) end
+    end
+    marks = CreateFrame("Frame", nil, view)
+    marks:SetAllPoints(view)
+    marks:SetFrameLevel(art:GetFrameLevel() + 10)
+    arrow = marks:CreateTexture(nil, "OVERLAY", nil, 7)
+    arrow:SetTexture(ARROW)
+    arrow:SetSize(22, 22)
+    local corners = CreateFrame("Frame", nil, box)
+    corners:SetAllPoints(box)
+    corners:SetFrameLevel(marks:GetFrameLevel() + 5)
+    local r = R - INSET
+    for corner, s in pairs(SIGN) do
+        local t = Tex(corners, "OVERLAY", 7, CORNER, DARK, 1)
+        local l, rr, tt, b = 0, 1, 0, 1
+        if s[1] < 0 then l, rr = 1, 0 end
+        if s[2] > 0 then tt, b = 1, 0 end
+        t:SetTexCoord(l, rr, tt, b)
+        t:SetSize(r, r)
+        t:SetPoint(corner, box, corner, s[1] * INSET, s[2] * INSET)
+    end
+    -- the zone's name; its band moves the card too
+    card.title = card:CreateFontString(nil, "OVERLAY")
+    Ink(card.title, TITLE_FONT, 18, PARCHMENT)
+    card.title:SetPoint("BOTTOMLEFT", box, "TOPLEFT", R - 2, 7)
+    card.title:SetPoint("RIGHT", box, "TOPRIGHT", -R, 0)
+    local handle = CreateFrame("Frame", nil, card)
+    handle:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, 0)
+    handle:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 2)
+    handle:EnableMouse(true)
+    handle:RegisterForDrag("LeftButton")
+    handle:SetScript("OnDragStart", StartMove)
+    handle:SetScript("OnDragStop", StopMove)
+    Line("opacity", "Opacity", P.OPACITY, -6)
+    Line("moving", "Moving", P.MOVING, -22)
+    for _, row in ipairs(lines) do row:SetAlpha(0) end
+    Grips()
+    card:SetScript("OnUpdate", Tick)
+    card:SetScript("OnHide", function() StopMove() StopSize() end)
+    Place()
+end
+
+---------------------------------------------------------------------------
+-- Open and close
+---------------------------------------------------------------------------
+function API.IsShown() return card and card:IsShown() or false end
+function API.Show()
+    if not card then Build() end
+    dirty.map, dirty.quests = true, true
+    alpha = db.opacity
+    card:SetAlpha(alpha)
+    card:Show()
+    db.shown = true
+end
+function API.Hide()
+    if card then card:Hide() end
+    db.shown = false
+end
+function API.Toggle() if API.IsShown() then API.Hide() else API.Show() end end
+
+function FloatingMap_Toggle() API.Toggle() end
+
+BINDING_HEADER_FLOATINGMAP = "Floating Map"
+_G["BINDING_NAME_FLOATINGMAP_TOGGLE"] = "Floating map"
+
+SLASH_FLOATINGMAP1 = "/fmap"
+SLASH_FLOATINGMAP2 = "/floatingmap"
+SlashCmdList.FLOATINGMAP = function(msg)
+    msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    if msg == "reset" then
+        for _, k in ipairs({ "w", "h", "place", "opacity", "moving", "zoom" }) do db[k] = P.DEFAULTS[k] end
+        if card then Place() DrawLines() end
+        print("|cfff5cc6bFloating Map|r reset")
+    else
+        API.Toggle()
+    end
+end
+
+---------------------------------------------------------------------------
+-- Start
+---------------------------------------------------------------------------
+local events = CreateFrame("Frame")
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+events:RegisterEvent("ZONE_CHANGED")
+events:RegisterEvent("ZONE_CHANGED_INDOORS")
+events:RegisterEvent("NEW_WMO_CHUNK")
+events:RegisterEvent("QUEST_LOG_UPDATE")
+events:RegisterEvent("MAP_EXPLORATION_UPDATED")
+events:SetScript("OnEvent", function(_, event, name)
+    if event == "ADDON_LOADED" then
+        if name ~= ADDON then return end
+        -- (0.1 / 0.2 drew the card on Blizzard's map and changed two of its settings: given back)
+        if type(FloatingMapDB) == "table" and type(FloatingMapDB.cvars) == "table" then
+            for k, v in pairs(FloatingMapDB.cvars) do
+                if (k == "miniWorldMap" or k == "questLogOpen") and v ~= nil then SetCVar(k, v) end
+            end
+            FloatingMapDB.cvars = nil
+        end
+        FloatingMapDB = P.Fill(FloatingMapDB)
+        db = FloatingMapDB
+    elseif event == "PLAYER_LOGIN" then
+        if db.shown then API.Show() end
+    elseif event == "QUEST_LOG_UPDATE" then
+        dirty.quests = true
+    else
+        dirty.map = true
+        dirty.quests = true
+    end
+end)

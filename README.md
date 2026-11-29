@@ -1,35 +1,25 @@
 # Floating Map
 
-The M map as a clean floating card: just the map, in a rounded frame with a soft shadow.
+A floating map card of its own: the zone you're in, in a rounded frame with a soft shadow.
 
-- No border, title bar, buttons or quest list. Quest areas, pins and what OpenMap draws stay.
-- Other addons' buttons over the map stay off the card (OpenMap's tabs, favourites,
-  coordinates and menus; Mastercraft's Nodes button).
+- The zone's art and the parts you've explored, your quests' areas, a gold bead for each quest
+  still to do, a gold `?` where one is done, you (an arrow) and your party (dots).
+- It follows you from zone to zone, centred on you.
 - The zone's name above it, in the flight line's style (Gamepad Companion).
-- Hover it, or give it pad focus: two thin gold lines under it.
+- Hover it: two thin gold lines under it.
   - **Opacity**
   - **Moving**: how much stays while you move
-- Mouse: drag the name to move it, any edge or corner to size it, a line or its wheel to set it.
-- Pad: D-pad up picks a line, L1 / R1 move it.
+- Drag it anywhere to move it, any edge or corner to size it. Wheel: zoom.
+- Pad: its cursor, as the mouse (point at a line, A).
 
-L opens Blizzard's map with the quest log, unchanged: everything is put back as the card
-leaves and each time the map closes. Forever Windows and OpenMap keep laying it out.
-Full screen and battlegrounds keep Blizzard's map too.
+Blizzard's world map (M, L) is never touched. The card is a window of its own, drawn from the
+game's map data.
 
-## Commands
+## Open it
 
-| | |
-|---|---|
-| `/fmap` | on / off |
-| `/fmap reset` | size, place, opacity |
-
-Key binding: Floating map (Key Bindings > AddOns).
-
-## Limits
-
-- Not placed, sized or switched in combat (the map holds a protected pin). Done when the fight ends.
-- OpenMap needs its local change (lines marked "local change" in `Map/`), or it fights over the
-  window and its buttons stay on the card. An OpenMap update removes it.
+- Gamepad Companion: Choose > Windows > Floating map
+- Key binding: Floating map (Key Bindings > AddOns)
+- `/fmap` opens or closes it. `/fmap reset`: size, place, opacity, zoom.
 
 ## Tests
 
