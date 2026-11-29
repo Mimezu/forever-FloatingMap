@@ -51,7 +51,7 @@ local moving, sizing = false, false
 local alpha, barsAlpha = 1, 0
 local mapID, artW, artH             -- the zone shown, its art's size
 local tiles, overlays, questMarks, partyDots, placeMarks = {}, {}, {}, {}, {}
-local dirty = { map = true, quests = true, places = true, rares = true }
+local dirty = { map = true, quests = true, places = true, rares = true, zone = false, blobs = false }
 local label                         -- the name of what's under the cursor
 
 ---------------------------------------------------------------------------
@@ -140,7 +140,10 @@ local function HideFrom(list, i) for k = i, #list do list[k]:Hide() end end
 ---------------------------------------------------------------------------
 local function HasArt(id)
     local layers = id and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(id)
-    return layers and layers[1] and layers[1].layerWidth and layers[1].layerWidth > 0 and layers[1] or nil
+    local l = layers and layers[1]
+    if not (l and (l.layerWidth or 0) > 0 and (l.layerHeight or 0) > 0 and (l.tileWidth or 0) > 0
+        and (l.tileHeight or 0) > 0) then return nil end
+    return l
 end
 
 -- the player's zone, or the nearest map up from it with art
@@ -190,7 +193,8 @@ local function DrawArt()
                 for k = 1, wide do
                     local pw, fw = P.Tile(k, wide, info.textureWidth, tw)
                     n = n + 1
-                    local t = Take(overlays, n, art, "BACKGROUND", info.isDrawOnTopLayer and -5 or -6)
+                    local t = Take(overlays, n, art, "BACKGROUND", -6)
+                    t:SetDrawLayer("BACKGROUND", info.isDrawOnTopLayer and -5 or -6)
                     t:SetTexture(info.fileDataIDs[(j - 1) * wide + k], nil, nil, "TRILINEAR")
                     t:SetSize(pw, ph)
                     t:SetTexCoord(0, fw, 0, fh)
@@ -212,7 +216,8 @@ local function GatherQuests()
     if not (mapID and artW and QuestsShown()) then return end
     local list = C_QuestLog.GetQuestsOnMap and C_QuestLog.GetQuestsOnMap(mapID) or {}
     for _, q in ipairs(list) do
-        if q.questID and q.x and q.y then
+        if q.questID and q.x and q.y and not q.isMapIndicatorQuest
+            and (not HaveQuestData or HaveQuestData(q.questID)) then
             local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(q.questID) or false
             local name = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(q.questID)
             questsHere[#questsHere + 1] = { id = q.questID, x = q.x, y = q.y, done = done, name = name }
@@ -357,12 +362,22 @@ local function GatherRares()
     end
 end
 
+local artID                         -- the art shown (a phase can change a zone's art)
+local function ArtID(id) return id and C_Map.GetMapArtID and Call(C_Map.GetMapArtID, id) or nil end
+
 local function Refresh()
+    -- (a move inside the zone: drawn again only if the map or its art changed)
+    if dirty.zone then
+        dirty.zone = false
+        local id = PlayerMap()
+        if id ~= mapID or ArtID(id) ~= artID then dirty.map = true end
+    end
     if dirty.map then
         dirty.map = false
         local id = PlayerMap()
         local changed = id ~= mapID
         mapID = id
+        artID = ArtID(id)
         local info = id and C_Map.GetMapInfo(id)
         card.title:SetText(info and info.name or "")
         DrawArt()
@@ -373,8 +388,11 @@ local function Refresh()
         end
     end
     if dirty.quests then
-        dirty.quests = false
+        dirty.quests, dirty.blobs = false, false
         GatherQuests()
+        DrawBlobs()
+    elseif dirty.blobs then
+        dirty.blobs = false
         DrawBlobs()
     end
     if dirty.places then
@@ -415,8 +433,11 @@ end
 
 local function Mark(t, vx, vy)
     if vx < -8 or vy < -8 or vx > vW + 8 or vy > vH + 8 then t:Hide() return false end
-    t:ClearAllPoints()
-    t:SetPoint("CENTER", view, "TOPLEFT", vx, -vy)
+    if t.fmX ~= vx or t.fmY ~= vy then
+        t.fmX, t.fmY = vx, vy
+        t:ClearAllPoints()
+        t:SetPoint("CENTER", view, "TOPLEFT", vx, -vy)
+    end
     t:Show()
     return true
 end
@@ -466,9 +487,16 @@ local function Layout()
     art:Show() marks:Show()
     local px, py = PlayerAt("player")
     vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, px, py)
-    if vS ~= art.vS then art.vS = vS art:SetScale(vS) end
-    art:ClearAllPoints()
-    art:SetPoint("TOPLEFT", view, "TOPLEFT", vL / vS, -vT / vS)
+    if vS ~= art.vS then
+        art.vS = vS
+        art:SetScale(vS)
+        dirty.blobs = true
+    end
+    if art.vL ~= vL or art.vT ~= vT then
+        art.vL, art.vT = vL, vT
+        art:ClearAllPoints()
+        art:SetPoint("TOPLEFT", view, "TOPLEFT", vL / vS, -vT / vS)
+    end
     cx, best, bestName = nil, HOVER, nil
     if view:IsMouseOver() and GetCursorPosition then
         local x, y = GetCursorPosition()
@@ -567,6 +595,7 @@ local function SetValue(row, v)
     DrawLine(row)
 end
 
+local DragLine
 local function Line(key, label, range, y)
     local row = CreateFrame("Frame", nil, body)
     row:SetSize(LABEL_W + LINE_W + 44, 16)
@@ -602,7 +631,7 @@ local function Line(key, label, range, y)
     row:EnableMouse(true)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseDown", function(self, button)
-        if button == "LeftButton" then dragging = self end
+        if button == "LeftButton" then dragging = self DragLine(self) end
     end)
     row:SetScript("OnMouseUp", function() dragging = nil end)
     row:SetScript("OnHide", function(self) if dragging == self then dragging = nil end end)
@@ -612,7 +641,7 @@ local function Line(key, label, range, y)
     return row
 end
 
-local function DragLine(row)
+DragLine = function(row)
     local x = GetCursorPosition() / row:GetEffectiveScale() - (row:GetLeft() or 0) - LABEL_W
     SetValue(row, P.ValueAt(x, LINE_W, row.lo, row.hi))
 end
@@ -621,10 +650,22 @@ end
 -- Moving and sizing
 ---------------------------------------------------------------------------
 local function Save()
-    local point, _, relPoint, x, y = card:GetPoint(1)
-    if point then db.place = { point, relPoint, x, y } end
+    local point, rel, relPoint, x, y = card:GetPoint(1)
+    if point and (rel == nil or rel == UIParent) then
+        db.place = { point, relPoint, x, y }
+    elseif card:GetLeft() and card:GetTop() then
+        local k = card:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        db.place = { "TOPLEFT", "BOTTOMLEFT", card:GetLeft() * k, card:GetTop() * k }
+    end
     local w, h = P.BoxSize(card:GetWidth(), card:GetHeight())
     db.w, db.h = math.floor(w + 0.5), math.floor(h + 0.5)
+end
+
+-- at least the name's band and 140 px of it stay on the screen
+local function Clamp()
+    local cw, ch = card:GetWidth() or 0, card:GetHeight() or 0
+    local side = math.max(0, cw - 140)
+    card:SetClampRectInsets(side, -side, 0, math.max(0, ch - TOP - 60))
 end
 
 local function Place()
@@ -633,8 +674,7 @@ local function Place()
     local p = db.place or { "TOPRIGHT", "TOPRIGHT", -200, -120 }
     card:ClearAllPoints()
     card:SetPoint(p[1], UIParent, p[2], p[3], p[4])
-    local side = math.max(0, cw - 140)
-    card:SetClampRectInsets(side, -side, 0, math.max(0, ch - TOP - 60))
+    Clamp()
 end
 
 local function StartMove()
@@ -661,6 +701,7 @@ local function StopSize()
     sizing = false
     card:StopMovingOrSizing()
     Save()
+    Clamp()
 end
 
 local function Cursor(on)
@@ -696,7 +737,7 @@ local function Grips()
         f:SetScript("OnLeave", function() if not sizing then Cursor(false) end end)
         f:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then StartSize(point) end end)
         f:SetScript("OnMouseUp", function() StopSize() Cursor(false) end)
-        f:SetScript("OnHide", function() StopSize() end)
+        f:SetScript("OnHide", function() StopSize() Cursor(false) end)
     end
 end
 
@@ -709,15 +750,15 @@ local function IsMoving()
 end
 
 local clock, since = 0, 0
+local linesShown = true              -- (the lines' fade and glow run only while they show)
 local function Tick(_, dt)
     clock = clock + dt
     since = since + dt
-    if dirty.map or dirty.quests or dirty.places or dirty.rares then Refresh() end
+    if dirty.zone or dirty.map or dirty.quests or dirty.blobs or dirty.places or dirty.rares then Refresh() end
     -- (the zone can change without an event the card hears: checked now and then)
     if since > 1 then
         since = 0
-        if PlayerMap() ~= mapID then dirty.map = true end
-        dirty.rares = true
+        dirty.zone, dirty.rares = true, true
     end
     if dragging then
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then dragging = nil
@@ -729,10 +770,13 @@ local function Tick(_, dt)
     body:SetAlpha(alpha)
     barsAlpha = P.Step(barsAlpha, hovered and 1 or 0, dt, hovered and 10 or 4)
     local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
-    for _, row in ipairs(lines) do
-        row:SetAlpha(barsAlpha)
-        row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
-        row.glow:SetAlpha(0.20 + 0.25 * breath)
+    if barsAlpha > 0.005 or linesShown then
+        linesShown = barsAlpha > 0.005
+        for _, row in ipairs(lines) do
+            row:SetAlpha(barsAlpha)
+            row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
+            row.glow:SetAlpha(0.20 + 0.25 * breath)
+        end
     end
 end
 
@@ -812,7 +856,7 @@ local function Build()
     card.title = body:CreateFontString(nil, "OVERLAY")
     Ink(card.title, TITLE_FONT, 18, PARCHMENT)
     card.title:SetPoint("BOTTOMLEFT", box, "TOPLEFT", R - 2, 7)
-    card.title:SetPoint("RIGHT", box, "TOPRIGHT", -R, 0)
+    card.title:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 7)
     local handle = CreateFrame("Frame", nil, body)
     handle:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, 0)
     handle:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 2)
@@ -887,22 +931,26 @@ for _, e in ipairs(PLACE_EVENTS) do
     if pcall(events.RegisterEvent, events, e) then placeEvent[e] = true end
 end
 if pcall(events.RegisterEvent, events, "VIGNETTES_UPDATED") then placeEvent.VIGNETTES_UPDATED = "rares" end
+pcall(events.RegisterEvent, events, "CVAR_UPDATE")
 events:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" then
         if name ~= ADDON then return end
-        -- (0.1 / 0.2 drew the card on Blizzard's map and changed two of its settings: given back)
-        if type(FloatingMapDB) == "table" and type(FloatingMapDB.cvars) == "table" then
-            for k, v in pairs(FloatingMapDB.cvars) do
-                if (k == "miniWorldMap" or k == "questLogOpen") and v ~= nil then SetCVar(k, v) end
-            end
-            FloatingMapDB.cvars = nil
-        end
+        -- (0.1 / 0.2's note of Blizzard's map settings: given back by 0.3 to 0.5, now dropped)
+        if type(FloatingMapDB) == "table" then FloatingMapDB.cvars = nil end
         FloatingMapDB = P.Fill(FloatingMapDB)
         db = FloatingMapDB
     elseif event == "PLAYER_LOGIN" then
         if db.shown then API.Show() end
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
+    elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "NEW_WMO_CHUNK" then
+        dirty.zone = true
+    elseif event == "MAP_EXPLORATION_UPDATED" then
+        dirty.map = true
+    elseif event == "CVAR_UPDATE" then
+        if name == "questPOI" or name == "showDungeonEntrancesOnMap" or name == "questPOILocalStory" then
+            dirty.quests, dirty.places = true, true
+        end
     elseif placeEvent[event] == "rares" then
         dirty.rares = true
     elseif placeEvent[event] then

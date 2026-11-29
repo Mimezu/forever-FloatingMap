@@ -17,6 +17,10 @@ function P.Clamp(v, lo, hi)
     return v
 end
 
+-- a frame's anchor points
+P.POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
+    BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
+
 -- The saved table, every field there and sane
 function P.Fill(db)
     if type(db) ~= "table" then db = {} end
@@ -31,9 +35,12 @@ function P.Fill(db)
     db.moving = P.Clamp(db.moving, P.MOVING[1], P.MOVING[2])
     db.zoom = P.Clamp(db.zoom, 1, 4)
     local p = db.place
-    if type(p) ~= "table" or type(p[1]) ~= "string" or type(p[2]) ~= "string"
-        or not tonumber(p[3]) or not tonumber(p[4]) or p[3] ~= p[3] or p[4] ~= p[4] then
+    local x, y = type(p) == "table" and tonumber(p[3]), type(p) == "table" and tonumber(p[4])
+    if type(p) ~= "table" or not P.POINTS[p[1]] or not P.POINTS[p[2]]
+        or not x or not y or x ~= x or y ~= y or math.abs(x) > 10000 or math.abs(y) > 10000 then
         db.place = false
+    else
+        p[3], p[4] = x, y
     end
     return db
 end

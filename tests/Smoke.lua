@@ -123,7 +123,7 @@ local events
 for _, f in ipairs(frames) do if f.scripts.OnEvent then events = f end end
 FloatingMapDB = { cvars = { miniWorldMap = "1", questLogOpen = "1" }, on = true, opacity = 0.8 }
 events.scripts.OnEvent(events, "ADDON_LOADED", "FloatingMap")
-assert(#cvarWrites == 2 and FloatingMapDB.cvars == nil, "the old version's map settings given back, once")
+assert(#cvarWrites == 0 and FloatingMapDB.cvars == nil, "Blizzard's map settings never written; the old note dropped")
 events.scripts.OnEvent(events, "PLAYER_LOGIN")
 assert(not FloatingMapAPI.IsShown(), "closed until asked")
 
@@ -178,15 +178,34 @@ card.scripts.OnUpdate(card, 1 / 60)
 assert(card.alpha == 0.5, "a Frame Gambit rule on the card is never overwritten")
 local rows = {}
 for _, f in ipairs(frames) do local k = rawget(f, "key") if k then rows[k] = f end end
+-- a tap (the pad's cursor: the button may not read as held a frame later) sets it at once
+IsMouseButtonDown = function() return false end
 rows.opacity.scripts.OnMouseDown(rows.opacity, "LeftButton")
+assert(math.abs(FloatingMapDB.opacity - 0.6) < 0.01, "a tap sets the line")
 card.scripts.OnUpdate(card, 1 / 60)
-assert(math.abs(FloatingMapDB.opacity - 0.6) < 0.01, "opacity dragged")
 rows.opacity.scripts.OnMouseUp(rows.opacity)
+IsMouseButtonDown = function() return true end
+-- standing still: nothing placed again
+local function Points() local n = 0 for _, f in ipairs(frames) do n = n + #f.points end return n end
+local seen = {}
+local count = 0
+local SetPoint = Frame.SetPoint
+Frame.SetPoint = function(self, ...) count = count + 1 return SetPoint(self, ...) end
+card.scripts.OnUpdate(card, 1 / 60)
+count = 0
+for _ = 1, 10 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(count <= 10, "standing still: at most the label each frame, got " .. count)
+Frame.SetPoint = SetPoint
 -- zoom
 local view
 for _, f in ipairs(frames) do if f.scripts.OnMouseWheel and not rawget(f, "key") then view = f end end
+local drawn = #blob.blobs
+blob.blobs = {}
 view.scripts.OnMouseWheel(view, 1)
 assert(FloatingMapDB.zoom > 1, "wheel zooms in")
+card.scripts.OnUpdate(card, 1 / 60)
+card.scripts.OnUpdate(card, 1 / 60)
+assert(#blob.blobs == drawn, "a new zoom draws the quest areas again")
 -- the name of what's under the cursor: the mouse, or the pad's cursor in gamepad mode, the same.
 -- (the mock view: 100 x 100, its left at 100, its top at 0; the art 150 x 100 from -25: Tarren Mill
 -- at 0.2, 0.2 is at 5, 20 in the view)
@@ -210,6 +229,24 @@ for _, padUI in ipairs({ false, true }) do
 end
 MOUSE_OVER = false
 GetCursorPosition = function() return 100 + 56 + 75, 0 end
+-- a loading screen: no map at all, no error, nothing drawn
+zone = nil
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+card.scripts.OnUpdate(card, 1 / 60)
+assert(card.title.text == "", "no map: no name")
+zone = 1424
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+card.scripts.OnUpdate(card, 1 / 60)
+assert(card.title.text == "Hillsbrad Foothills", "back")
+-- moving inside the zone: the art isn't drawn again
+local sets = 0
+local SetTexture = Frame.SetTexture
+Frame.SetTexture = function(self, t) sets = sets + 1 return SetTexture(self, t) end
+events.scripts.OnEvent(events, "NEW_WMO_CHUNK")
+events.scripts.OnEvent(events, "ZONE_CHANGED")
+card.scripts.OnUpdate(card, 1 / 60)
+assert(sets == 0, "a move inside the zone redraws nothing, got " .. sets)
+Frame.SetTexture = SetTexture
 -- a new zone
 zone = 1416
 events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")

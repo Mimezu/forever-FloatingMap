@@ -70,4 +70,15 @@ eq(px, 44, "partial tile"); eq(f, 44 / 64, "partial file share")
 px, f = P.Tile(2, 2, 512, 256)
 eq(px, 256, "exact: last tile full"); eq(f, 1, "exact: full file")
 
+-- saved places: a bad anchor name or offset dropped, numbers as text read
+eq(P.Fill({ place = { "CENTRE", "CENTER", 0, 0 } }).place, false, "bad anchor dropped")
+eq(P.Fill({ place = { "CENTER", "CENTER", 1e9, 0 } }).place, false, "far offset dropped")
+eq(P.Fill({ place = { "TOP", "TOP", "12", "-30" } }).place[4], -30, "text offset read")
+-- the edges of the sums
+local px1, f1 = P.Tile(1, 1, 100, 256)
+eq(px1, 100, "a single partial tile"); eq(f1, 100 / 128, "its file share")
+local s0, l0, t0 = P.View(400, 200, 1000, 600, 1)
+eq(l0, 0, "no player: the zone's middle, clamped x"); eq(t0, -(600 * s0 - 200) / 2, "no player: centred y")
+eq(P.Step(0.3, 1, nil), 0.3, "no time: no step")
+
 print(("FloatingMap pure: %d checks ok"):format(n))
