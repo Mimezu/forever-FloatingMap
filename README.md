@@ -4,6 +4,9 @@ A floating map card of its own: the zone you're in, in a rounded frame with a so
 
 - The zone's art and the parts you've explored, your quests' areas, a gold bead for each quest
   still to do, a gold `?` where one is done, you (an arrow) and your party (dots).
+- What Blizzard's map shows, with its icons: flight masters, dungeon entrances, points of
+  interest, portals, quests to pick up, rares, your map pin, your corpse.
+- Hover a mark: its name.
 - It follows you from zone to zone, centred on you.
 - The zone's name above it, in the flight line's style (Gamepad Companion).
 - Hover it: two thin gold lines under it.

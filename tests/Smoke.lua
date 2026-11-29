@@ -73,6 +73,40 @@ _G.C_Map = {
     GetPlayerMapPosition = function(id, unit)
         if unit == "player" then return Pos(0.5, 0.5) elseif unit == "party1" then return Pos(0.6, 0.4) end
     end,
+    GetMapLinksForMap = function() return { { position = Pos(0.8, 0.1), atlasName = "MagePortalAlliance", name = "Portal" } } end,
+    GetUserWaypointPositionForMap = function() return Pos(0.3, 0.7) end,
+}
+-- the places Blizzard's map shows
+_G.Enum = { FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 } }
+_G.UnitFactionGroup = function() return "Horde" end
+_G.UnitName = function(u) return u == "party1" and "Thrall" or "you" end
+_G.C_Texture = { GetAtlasInfo = function(n) if n == "Missing" then return nil end return { width = 21, height = 18 } end }
+_G.C_TaxiMap = {
+    ShouldMapShowTaxiNodes = function() return true end,
+    GetTaxiNodesForMap = function() return {
+        { position = Pos(0.2, 0.2), atlasName = "TaxiNode_Horde", name = "Tarren Mill", faction = 1 },
+        { position = Pos(0.8, 0.8), atlasName = "TaxiNode_Alliance", name = "Southshore", faction = 2 },
+        { position = Pos(0.7, 0.3), atlasName = "TaxiNode_Neutral", name = "Somewhere", faction = 0, isUndiscovered = true },
+    } end,
+}
+_G.C_EncounterJournal = { GetDungeonEntrancesForMap = function() return { { position = Pos(0.45, 0.2), atlasName = "Dungeon", name = "Durnholde" } } end }
+_G.C_AreaPoiInfo = {
+    GetAreaPOIForMap = function() return { 7, 8 } end,
+    GetAreaPOIInfo = function(_, id)
+        if id == 7 then return { position = Pos(0.35, 0.55), atlasName = "Missing", textureIndex = 41, name = "Inn" } end
+        return { position = Pos(2, 2), atlasName = "Taxi", name = "Off the map" }
+    end,
+}
+_G.C_Minimap = { GetPOITextureCoords = function() return 0, 0.1, 0, 0.1 end }
+_G.C_QuestLine = {
+    RequestQuestLinesForMap = function() QUESTLINES_ASKED = (QUESTLINES_ASKED or 0) + 1 end,
+    GetAvailableQuestLines = function() return { { questID = 21, x = 0.6, y = 0.6, questName = "Helcular's Revenge" } } end,
+}
+_G.C_DeathInfo = { GetCorpseMapPosition = function() return nil end }
+_G.C_VignetteInfo = {
+    GetVignettes = function() return { "v1" } end,
+    GetVignetteInfo = function() return { atlasName = "VignetteKill", name = "Big Mossman", onWorldMap = true } end,
+    GetVignettePosition = function() return Pos(0.52, 0.52) end,
 }
 _G.C_MapExplorationInfo = { GetExploredMapTextures = function()
     return { { textureWidth = 300, textureHeight = 200, offsetX = 100, offsetY = 50, fileDataIDs = { 1, 2 } } }
@@ -113,6 +147,21 @@ assert(overlays == 2, "2 explored tiles, got " .. overlays)
 local blob
 for _, f in ipairs(frames) do if f.kind == "QuestPOIFrame" then blob = f end end
 assert(blob and #blob.blobs == 1 and blob.blobs[1] == 11, "the unfinished quest's area drawn")
+-- the places: flight masters (not the other side's), a dungeon, a point of interest (its file when
+-- its atlas is missing), a portal, a quest to pick up, your map pin, a rare; one off the map left out
+local placed, files, dim = 0, 0, 0
+for _, f in ipairs(frames) do
+    local look = rawget(f, "look")
+    if f.kind == "Texture" and look and f.shown then
+        placed = placed + 1
+        if look.file then files = files + 1 end
+        if look.dim then dim = dim + 1 end
+        assert(look.name ~= "Southshore", "the other side's flight master left out")
+    end
+end
+assert(placed == 8, "places drawn: " .. placed)
+assert(files == 1 and dim == 1, "a file icon, one dim flight master")
+assert(QUESTLINES_ASKED == 1, "quests to pick up asked for with the zone")
 local arrow
 for _, f in ipairs(frames) do if rawget(f, "texture") == "Interface\\Minimap\\MinimapArrow" then arrow = f end end
 assert(arrow and arrow.shown and rawget(arrow, "rotation") == 1.5, "you, facing")
@@ -138,6 +187,29 @@ local view
 for _, f in ipairs(frames) do if f.scripts.OnMouseWheel and not rawget(f, "key") then view = f end end
 view.scripts.OnMouseWheel(view, 1)
 assert(FloatingMapDB.zoom > 1, "wheel zooms in")
+-- the name of what's under the cursor: the mouse, or the pad's cursor in gamepad mode, the same.
+-- (the mock view: 100 x 100, its left at 100, its top at 0; the art 150 x 100 from -25: Tarren Mill
+-- at 0.2, 0.2 is at 5, 20 in the view)
+Frame.GetTop = function() return 0 end
+FloatingMapDB.zoom = 1
+local function Named()
+    for _, f in ipairs(frames) do
+        if f.kind == "FontString" and f.shown and rawget(f, "text") == "Tarren Mill" then return true end
+    end
+    return false
+end
+for _, padUI in ipairs({ false, true }) do
+    _G.InputUtil = { IsGamepadUIEnabled = function() return padUI end }
+    MOUSE_OVER = true
+    GetCursorPosition = function() return 100 + 6, -21 end
+    card.scripts.OnUpdate(card, 1 / 60)
+    assert(Named(), "the flight master named under the cursor (gamepad mode " .. tostring(padUI) .. ")")
+    GetCursorPosition = function() return 100 + 60, -90 end
+    card.scripts.OnUpdate(card, 1 / 60)
+    assert(not Named(), "nothing named away from it")
+end
+MOUSE_OVER = false
+GetCursorPosition = function() return 100 + 56 + 75, 0 end
 -- a new zone
 zone = 1416
 events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")

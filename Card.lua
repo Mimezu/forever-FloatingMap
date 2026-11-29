@@ -50,8 +50,9 @@ local dragging                      -- the line being dragged
 local moving, sizing = false, false
 local alpha, barsAlpha = 1, 0
 local mapID, artW, artH             -- the zone shown, its art's size
-local tiles, overlays, questMarks, partyDots = {}, {}, {}, {}
-local dirty = { map = true, quests = true }
+local tiles, overlays, questMarks, partyDots, placeMarks = {}, {}, {}, {}, {}
+local dirty = { map = true, quests = true, places = true, rares = true }
+local label                         -- the name of what's under the cursor
 
 ---------------------------------------------------------------------------
 -- Drawing bits
@@ -213,7 +214,8 @@ local function GatherQuests()
     for _, q in ipairs(list) do
         if q.questID and q.x and q.y then
             local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(q.questID) or false
-            questsHere[#questsHere + 1] = { id = q.questID, x = q.x, y = q.y, done = done }
+            local name = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(q.questID)
+            questsHere[#questsHere + 1] = { id = q.questID, x = q.x, y = q.y, done = done, name = name }
         end
     end
 end
@@ -228,6 +230,133 @@ local function DrawBlobs()
     end
 end
 
+---------------------------------------------------------------------------
+-- What else Blizzard's map shows, from the same game data: flight masters, dungeon entrances,
+-- points of interest, ways to other maps, quests to pick up, rares and treasures, your map pin,
+-- your corpse. Blizzard's own icons, and Blizzard's own map settings (CVars) where it has them.
+-- Every call guarded: a client without one of these simply shows nothing for it.
+---------------------------------------------------------------------------
+local placesHere, raresHere = {}, {}
+
+local function Call(f, ...)
+    if type(f) ~= "function" then return nil end
+    local ok, a, b = pcall(f, ...)
+    if ok then return a, b end
+    return nil
+end
+
+local function CVarOn(name)
+    if not GetCVarBool then return true end
+    local ok, on = pcall(GetCVarBool, name)
+    return not ok or on ~= false
+end
+
+-- a map position (a vector) -> x, y inside the map, or nil
+local function XY(pos)
+    if pos == nil or (type(pos) ~= "table" and type(pos) ~= "userdata") then return nil end
+    local ok, x, y = pcall(pos.GetXY, pos)
+    if ok and x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
+    return nil
+end
+
+-- an atlas this client has, else nil
+local function Has(n)
+    if not (C_Texture and C_Texture.GetAtlasInfo) then return n end
+    return C_Texture.GetAtlasInfo(n) and n or nil
+end
+local function Atlas(name, kit)
+    if type(name) ~= "string" or name == "" then return nil end
+    if type(kit) == "string" and kit ~= "" then return Has(kit .. "-" .. name) or Has(name) end
+    return Has(name)
+end
+
+local function Add(list, x, y, look)
+    if not (x and y and (look.atlas or look.file)) then return end
+    look.x, look.y = x, y
+    list[#list + 1] = look
+end
+
+local function GatherPlaces()
+    wipe(placesHere)
+    if not (mapID and artW) then return end
+    -- flight masters: yours and neutral ones, dim where not found yet
+    if C_TaxiMap and Call(C_TaxiMap.ShouldMapShowTaxiNodes, mapID) ~= false then
+        local faction = UnitFactionGroup and UnitFactionGroup("player")
+        local F = Enum and Enum.FlightPathFaction
+        for _, n in ipairs(Call(C_TaxiMap.GetTaxiNodesForMap, mapID) or {}) do
+            local theirs = F and ((n.faction == F.Horde and faction ~= "Horde") or (n.faction == F.Alliance and faction ~= "Alliance"))
+            if not theirs then
+                local x, y = XY(n.position)
+                Add(placesHere, x, y, { atlas = Atlas(n.atlasName, n.textureKit) or Atlas("TaxiNode_Neutral"),
+                    size = 15, name = n.name, dim = n.isUndiscovered })
+            end
+        end
+    end
+    -- dungeon entrances
+    if C_EncounterJournal and CVarOn("showDungeonEntrancesOnMap") then
+        for _, d in ipairs(Call(C_EncounterJournal.GetDungeonEntrancesForMap, mapID) or {}) do
+            local x, y = XY(d.position)
+            Add(placesHere, x, y, { atlas = Atlas(d.atlasName) or Atlas("Dungeon"), size = 18, name = d.name })
+        end
+    end
+    -- points of interest
+    if C_AreaPoiInfo then
+        for _, id in ipairs(Call(C_AreaPoiInfo.GetAreaPOIForMap, mapID) or {}) do
+            local info = Call(C_AreaPoiInfo.GetAreaPOIInfo, mapID, id)
+            if info then
+                local x, y = XY(info.position)
+                local look = { atlas = Atlas(info.atlasName, info.textureKit), size = 16, name = info.name }
+                if not look.atlas and info.textureIndex and C_Minimap and C_Minimap.GetPOITextureCoords then
+                    local ok, l, r, t, b = pcall(C_Minimap.GetPOITextureCoords, info.textureIndex)
+                    if ok and l then look.file, look.coords = "Interface\\Minimap\\POIIcons", { l, r, t, b } end
+                end
+                Add(placesHere, x, y, look)
+            end
+        end
+    end
+    -- ways to other maps
+    for _, link in ipairs(Call(C_Map.GetMapLinksForMap, mapID) or {}) do
+        local x, y = XY(link.position)
+        Add(placesHere, x, y, { atlas = Atlas(link.atlasName), size = 16, name = link.name })
+    end
+    -- quests to pick up
+    if C_QuestLine and CVarOn("questPOILocalStory") then
+        for _, q in ipairs(Call(C_QuestLine.GetAvailableQuestLines, mapID) or {}) do
+            if q.x and q.y and not q.isHidden then
+                local atlas = q.isLegendary and Atlas("UI-QuestPoiLegendary-QuestBang") or Atlas("QuestNormal")
+                Add(placesHere, q.x, q.y, { atlas = atlas, file = not atlas and "Interface\\GossipFrame\\AvailableQuestIcon" or nil,
+                    size = 16, name = q.questName })
+            end
+        end
+    end
+    -- your map pin
+    if C_Map.GetUserWaypointPositionForMap then
+        local x, y = XY(Call(C_Map.GetUserWaypointPositionForMap, mapID))
+        local tracked = C_SuperTrack and Call(C_SuperTrack.IsSuperTrackingUserWaypoint)
+        Add(placesHere, x, y, { atlas = Atlas(tracked and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked"),
+            size = 22, name = _G.MAP_PIN or "Map pin", top = true })
+    end
+    -- your corpse
+    if C_DeathInfo then
+        local x, y = XY(Call(C_DeathInfo.GetCorpseMapPosition, mapID))
+        Add(placesHere, x, y, { file = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", size = 16,
+            name = _G.CORPSE or "Corpse", top = true })
+    end
+end
+
+-- rares and treasures: they move and come and go, so read again each second
+local function GatherRares()
+    wipe(raresHere)
+    if not (mapID and artW and C_VignetteInfo) then return end
+    for _, guid in ipairs(Call(C_VignetteInfo.GetVignettes) or {}) do
+        local info = Call(C_VignetteInfo.GetVignetteInfo, guid)
+        if info and info.onWorldMap ~= false and not info.isDead then
+            local x, y = XY(Call(C_VignetteInfo.GetVignettePosition, guid, mapID))
+            Add(raresHere, x, y, { atlas = Atlas(info.atlasName), size = 16, name = info.name })
+        end
+    end
+end
+
 local function Refresh()
     if dirty.map then
         dirty.map = false
@@ -238,12 +367,23 @@ local function Refresh()
         card.title:SetText(info and info.name or "")
         DrawArt()
         if blob then blob:SetSize(artW or 1, artH or 1) end
-        if changed then dirty.quests = true end
+        if changed then
+            dirty.quests, dirty.places, dirty.rares = true, true, true
+            if mapID and C_QuestLine then Call(C_QuestLine.RequestQuestLinesForMap, mapID) end
+        end
     end
     if dirty.quests then
         dirty.quests = false
         GatherQuests()
         DrawBlobs()
+    end
+    if dirty.places then
+        dirty.places = false
+        GatherPlaces()
+    end
+    if dirty.rares then
+        dirty.rares = false
+        GatherRares()
     end
 end
 
@@ -259,26 +399,85 @@ local function PlayerAt(unit)
     return x, y
 end
 
-local function Mark(t, vx, vy, vw, vh)
-    if vx < -8 or vy < -8 or vx > vw + 8 or vy > vh + 8 then t:Hide() return end
+-- the view now: the art's scale and top left in the view, the view's size (no table, no closure
+-- made each frame)
+local vS, vL, vT, vW, vH = 1, 0, 0, 0, 0
+local function At(x, y) return vL + x * artW * vS, vT + y * artH * vS end
+
+-- the cursor over the map (the mouse, or the pad's cursor in gamepad mode): the nearest mark is named
+local HOVER = 12 * 12
+local cx, cy, best, bestName, bestX, bestY
+local function Near(vx, vy, name)
+    if not (cx and name) then return end
+    local d = (vx - cx) * (vx - cx) + (vy - cy) * (vy - cy)
+    if d < best then best, bestName, bestX, bestY = d, name, vx, vy end
+end
+
+local function Mark(t, vx, vy)
+    if vx < -8 or vy < -8 or vx > vW + 8 or vy > vH + 8 then t:Hide() return false end
     t:ClearAllPoints()
     t:SetPoint("CENTER", view, "TOPLEFT", vx, -vy)
     t:Show()
+    return true
+end
+
+-- a place's icon: Blizzard's atlas (its own shape, the longer side `size`) or a file
+local function Look(t, p)
+    if t.look == p then return end
+    t.look = p
+    local w, h = p.size, p.size
+    if p.atlas then
+        t:SetAtlas(p.atlas, false)
+        local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(p.atlas)
+        if info and info.width and info.height and info.width > 0 and info.height > 0 then
+            local k = p.size / math.max(info.width, info.height)
+            w, h = info.width * k, info.height * k
+        end
+    else
+        t:SetTexture(p.file)
+        if p.coords then t:SetTexCoord(p.coords[1], p.coords[2], p.coords[3], p.coords[4]) else t:SetTexCoord(0, 1, 0, 1) end
+    end
+    t:SetSize(w, h)
+    t:SetAlpha(p.dim and 0.45 or 1)
+    t:SetDrawLayer("ARTWORK", p.top and 4 or 0)
+end
+
+local function DrawPlaces(list, n)
+    for _, p in ipairs(list) do
+        n = n + 1
+        local t = placeMarks[n]
+        if not t then
+            t = marks:CreateTexture(nil, "ARTWORK", nil, 0)
+            placeMarks[n] = t
+        end
+        Look(t, p)
+        local vx, vy = At(p.x, p.y)
+        if Mark(t, vx, vy) then Near(vx, vy, p.name) end
+    end
+    return n
 end
 
 local function Layout()
-    local vw, vh = view:GetWidth(), view:GetHeight()
-    if not artW or not vw or vw <= 0 then
+    vW, vH = view:GetWidth() or 0, view:GetHeight() or 0
+    if not artW or vW <= 0 or vH <= 0 then
         art:Hide() marks:Hide()
         return
     end
     art:Show() marks:Show()
     local px, py = PlayerAt("player")
-    local s, left, top = P.View(vw, vh, artW, artH, db.zoom, px, py)
-    art:SetScale(s)
+    vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, px, py)
+    if vS ~= art.vS then art.vS = vS art:SetScale(vS) end
     art:ClearAllPoints()
-    art:SetPoint("TOPLEFT", view, "TOPLEFT", left / s, -top / s)
-    local function At(x, y) return left + x * artW * s, top + y * artH * s end
+    art:SetPoint("TOPLEFT", view, "TOPLEFT", vL / vS, -vT / vS)
+    cx, best, bestName = nil, HOVER, nil
+    if view:IsMouseOver() and GetCursorPosition then
+        local x, y = GetCursorPosition()
+        local es = view:GetEffectiveScale()
+        cx, cy = x / es - (view:GetLeft() or 0), (view:GetTop() or 0) - y / es
+    end
+    -- the places, then rares, under the quests
+    local n = DrawPlaces(raresHere, DrawPlaces(placesHere, 0))
+    for i = n + 1, #placeMarks do placeMarks[i]:Hide() end
     -- the quests: a gold bead where one is still to do, a gold "?" where it's done
     for i, q in ipairs(questsHere) do
         local m = questMarks[i]
@@ -292,21 +491,23 @@ local function Layout()
             questMarks[i] = m
         end
         local vx, vy = At(q.x, q.y)
+        local shown
         if q.done then
             m.ring:Hide() m.dot:Hide()
-            Mark(m.done, vx, vy, vw, vh)
+            shown = Mark(m.done, vx, vy)
         else
             m.done:Hide()
-            Mark(m.ring, vx, vy, vw, vh)
-            Mark(m.dot, vx, vy, vw, vh)
+            shown = Mark(m.ring, vx, vy)
+            Mark(m.dot, vx, vy)
         end
+        if shown then Near(vx, vy, q.name) end
     end
     for i = #questsHere + 1, #questMarks do
         local m = questMarks[i]
         m.ring:Hide() m.dot:Hide() m.done:Hide()
     end
     -- your party: quiet dots
-    local n = 0
+    n = 0
     for i = 1, 4 do
         local unit = "party" .. i
         local x, y
@@ -320,20 +521,31 @@ local function Layout()
                 partyDots[n] = d
             end
             local vx, vy = At(x, y)
-            Mark(d, vx, vy, vw, vh)
+            if Mark(d, vx, vy) then Near(vx, vy, UnitName and UnitName(unit)) end
         end
     end
     for i = n + 1, #partyDots do partyDots[i]:Hide() end
     -- you
     if px then
         local vx, vy = At(px, py)
-        Mark(arrow, vx, vy, vw, vh)
+        Mark(arrow, vx, vy)
         if GetPlayerFacing then
             local facing = GetPlayerFacing()
             if facing then arrow:SetRotation(facing) end
         end
     else
         arrow:Hide()
+    end
+    -- the name of what's under the cursor, above it
+    if bestName then
+        if label.text ~= bestName then label.text = bestName label:SetText(bestName) end
+        label:ClearAllPoints()
+        local half = (label:GetStringWidth() or 0) / 2
+        local x = math.max(half + 4, math.min(vW - half - 4, bestX))
+        label:SetPoint("BOTTOM", view, "TOPLEFT", x, -(bestY - 12))
+        label:Show()
+    else
+        label:Hide()
     end
 end
 
@@ -500,11 +712,12 @@ local clock, since = 0, 0
 local function Tick(_, dt)
     clock = clock + dt
     since = since + dt
-    if dirty.map or dirty.quests then Refresh() end
+    if dirty.map or dirty.quests or dirty.places or dirty.rares then Refresh() end
     -- (the zone can change without an event the card hears: checked now and then)
     if since > 1 then
         since = 0
         if PlayerMap() ~= mapID then dirty.map = true end
+        dirty.rares = true
     end
     if dragging then
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then dragging = nil
@@ -576,6 +789,9 @@ local function Build()
     marks = CreateFrame("Frame", nil, view)
     marks:SetAllPoints(view)
     marks:SetFrameLevel(art:GetFrameLevel() + 10)
+    label = marks:CreateFontString(nil, "OVERLAY")
+    Ink(label, BODY_FONT, 11, PARCHMENT)
+    label:Hide()
     arrow = marks:CreateTexture(nil, "OVERLAY", nil, 7)
     arrow:SetTexture(ARROW)
     arrow:SetSize(22, 22)
@@ -619,7 +835,7 @@ end
 function API.IsShown() return card and card:IsShown() or false end
 function API.Show()
     if not card then Build() end
-    dirty.map, dirty.quests = true, true
+    dirty.map, dirty.quests, dirty.places, dirty.rares = true, true, true, true
     alpha = db.opacity
     body:SetAlpha(alpha)
     card:Show()
@@ -662,6 +878,15 @@ events:RegisterEvent("ZONE_CHANGED_INDOORS")
 events:RegisterEvent("NEW_WMO_CHUNK")
 events:RegisterEvent("QUEST_LOG_UPDATE")
 events:RegisterEvent("MAP_EXPLORATION_UPDATED")
+-- (the places' own events: any this client hasn't got is skipped; the places are read again
+-- with the zone anyway)
+local PLACE_EVENTS = { "TAXI_NODE_STATUS_CHANGED", "AREA_POIS_UPDATED", "QUESTLINE_UPDATE", "USER_WAYPOINT_UPDATED",
+    "SUPER_TRACKING_CHANGED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "CORPSE_POSITION_UPDATE" }
+local placeEvent = {}
+for _, e in ipairs(PLACE_EVENTS) do
+    if pcall(events.RegisterEvent, events, e) then placeEvent[e] = true end
+end
+if pcall(events.RegisterEvent, events, "VIGNETTES_UPDATED") then placeEvent.VIGNETTES_UPDATED = "rares" end
 events:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" then
         if name ~= ADDON then return end
@@ -678,8 +903,11 @@ events:SetScript("OnEvent", function(_, event, name)
         if db.shown then API.Show() end
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
+    elseif placeEvent[event] == "rares" then
+        dirty.rares = true
+    elseif placeEvent[event] then
+        dirty.places = true
     else
-        dirty.map = true
-        dirty.quests = true
+        dirty.map, dirty.quests, dirty.places, dirty.rares = true, true, true, true
     end
 end)
