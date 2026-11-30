@@ -31,6 +31,7 @@ function Frame:SetPoint(...) table.insert(self.points, { ... }) end
 function Frame:ClearAllPoints() self.points = {} end
 function Frame:GetPoint(i) local p = self.points[i or 1] if p then return unpack(p) end end
 function Frame:SetAlpha(a) self.alpha = a end
+function Frame:GetAlpha() return self.alpha end
 function Frame:SetScale(s) self.scale = s end
 function Frame:GetFrameLevel() return self.level end
 function Frame:SetFrameLevel(l) self.level = l end
@@ -133,7 +134,7 @@ assert(card and card:IsShown(), "opens")
 local cw, ch = ns.P.CardSize(520, 340)
 assert(card.w == cw and card.h == ch, "card size")
 local body
-for _, f in ipairs(frames) do if f.parent == card and body == nil and f.kind == "Frame" then body = f end end
+for _, f in ipairs(frames) do if f.parent == card and body == nil and f.kind == "Frame" and rawget(f, "name") == nil then body = f end end
 for _ = 1, 3 do card.scripts.OnUpdate(card, 1 / 60) end
 assert(card.title.text == "Hillsbrad Foothills", "the zone's name")
 local tiles, overlays = 0, 0
@@ -168,14 +169,22 @@ assert(arrow and arrow.shown and rawget(arrow, "rotation") == 1.5, "you, facing"
 -- opacity, moving
 MOUSE_OVER, MOVING = false, true
 for _ = 1, 120 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(math.abs(body.alpha - 0.8 * 0.6) < 0.02, "faded while moving: " .. body.alpha)
-assert(card.alpha == 1, "the card's own alpha left to Frame Gambit")
+assert(math.abs(card.alpha - 0.8 * 0.6) < 0.02, "faded while moving: " .. card.alpha)
+assert(body.alpha == 1, "the whole card faded as one, nothing inside on its own")
 MOUSE_OVER = true
 for _ = 1, 120 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(math.abs(body.alpha - 0.8) < 0.02, "mouse on it: its opacity")
-card:SetAlpha(0.5)   -- (a Frame Gambit rule)
+assert(math.abs(card.alpha - 0.8) < 0.02, "mouse on it: its opacity")
+-- Frame Gambit: its rule's alpha on FloatingMapFade multiplies the card's own, the whole card
+local fade = FloatingMapFade
+assert(fade and fade.parent == card, "Frame Gambit's target, over the card")
+fade:SetAlpha(0.5)
 card.scripts.OnUpdate(card, 1 / 60)
-assert(card.alpha == 0.5, "a Frame Gambit rule on the card is never overwritten")
+assert(math.abs(card.alpha - 0.4) < 0.02, "a 50% rule halves its 80%: " .. card.alpha)
+fade:SetAlpha(0)
+card.scripts.OnUpdate(card, 1 / 60)
+assert(card.alpha == 0, "a 0% rule hides all of it")
+fade:SetAlpha(1)
+card.scripts.OnUpdate(card, 1 / 60)
 local rows = {}
 for _, f in ipairs(frames) do local k = rawget(f, "key") if k then rows[k] = f end end
 -- a tap (the pad's cursor: the button may not read as held a frame later) sets it at once

@@ -11,8 +11,10 @@
 -- quest areas are drawn by a QuestPOIFrame of our own. Its own frames only, so it shows and hides
 -- in combat too. The pad: its cursor (point at a line, A) as the mouse.
 -- Open it: its key binding, /fmap, or Gamepad Companion's Choose > Windows > Floating map.
--- Frame Gambit knows it (FloatingMapCard): a rule there fades the whole card; its own lines
--- fade what's inside, so the two multiply and never fight over one alpha.
+-- Frame Gambit fades it as a whole: its target is FloatingMapFade, an empty frame over the card whose
+-- alpha Frame Gambit sets; the card's own alpha is its Opacity (and Moving) times that, on the card
+-- itself, drawn whole first (a frame buffer: no layer of the map shows through another at a low
+-- opacity), so a rule at 0% hides all of it and one at 50% halves what it shows.
 local ADDON, ns = ...
 local P = ns.P
 
@@ -41,7 +43,9 @@ local STEP = 0.05     -- a wheel notch on a line
 local ZOOM_STEP = 1.2 -- a wheel notch on the map
 
 local db
-local card, body                    -- the card (its alpha is Frame Gambit's, when it has a rule), all of it inside (ours)
+local card, body                    -- the card (its alpha: ours times Frame Gambit's), all of it inside
+local fade                          -- Frame Gambit's target: its alpha read, nothing drawn on it
+local shownAlpha                    -- the card's alpha last set (set again only when it changes)
 local box, view, art, marks         -- its box, the clipped view, the zone's art, the marks over it
 local blob                          -- our QuestPOIFrame (nil: the client has none)
 local arrow
@@ -886,7 +890,8 @@ local function Tick(_, dt)
     Layout()
     local hovered = card:IsMouseOver() or dragging ~= nil or moving or sizing
     alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered), dt, 5)
-    body:SetAlpha(alpha)
+    local a = alpha * (fade:GetAlpha() or 1)
+    if a ~= shownAlpha then shownAlpha = a card:SetAlpha(a) end
     barsAlpha = P.Step(barsAlpha, hovered and 1 or 0, dt, hovered and 10 or 4)
     local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
     if barsAlpha > 0.005 or linesShown then
@@ -909,11 +914,15 @@ local function Build()
     card:SetClampedToScreen(true)
     card:EnableMouse(false)
     card:Hide()
-    -- everything inside: our opacity and moving fade on it, under any Frame Gambit rule on the card
-    -- (drawn whole, then faded whole: overlaps don't show through at a low opacity)
+    -- (drawn whole, then faded whole: overlaps don't show through at a low opacity; its alpha is the
+    -- whole card's: ours times Frame Gambit's)
+    if card.SetIsFrameBuffer then pcall(card.SetIsFrameBuffer, card, true) end
+    -- Frame Gambit's target (its rules set this alpha; the card reads it)
+    fade = CreateFrame("Frame", "FloatingMapFade", card)
+    fade:SetAllPoints(card)
+    fade:EnableMouse(false)
     body = CreateFrame("Frame", nil, card)
     body:SetAllPoints(card)
-    if body.SetIsFrameBuffer then pcall(body.SetIsFrameBuffer, body, true) end
     box = CreateFrame("Frame", nil, body)
     box:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, -TOP)
     box:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -PAD, PAD + BARS)
@@ -1022,7 +1031,8 @@ function API.Show()
     end
     if not lentTop then Lend() end
     alpha = db.opacity
-    body:SetAlpha(alpha)
+    shownAlpha = alpha * (fade:GetAlpha() or 1)
+    card:SetAlpha(shownAlpha)
     card:Show()
     db.shown = true
 end
