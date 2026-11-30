@@ -490,10 +490,11 @@ local function Look(t, p)
 end
 
 -- the kinds OpenMap's own map shows itself while it's on the card (its quests, quest starts, flight
--- masters, dungeons, map pin): ours left out, never two icons for one thing. Read again each second
+-- masters, dungeons, map pin, your group's dots): ours left out, never two icons for one thing. OpenMap
+-- keeps them up while its map is on the card (its local lending hook). Read again each second
 local omHas = {}
 local NO_QUESTS = {}
-local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint" }
+local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group" }
 local function ReadOMKinds()
     local om = rawget(_G, "OpenMapAPI")
     for _, k in ipairs(OM_KINDS) do
@@ -656,9 +657,9 @@ local function Layout()
         local m = questMarks[i]
         m.ring:Hide() m.dot:Hide() m.done:Hide()
     end
-    -- your party: quiet dots
+    -- your party: quiet dots (none while OpenMap's map on the card shows its own)
     n = 0
-    for i = 1, 4 do
+    for i = 1, omHas.group and 0 or 4 do
         local unit = "party" .. i
         local x, y
         if UnitExists and UnitExists(unit) then x, y = PlayerAt(unit) end

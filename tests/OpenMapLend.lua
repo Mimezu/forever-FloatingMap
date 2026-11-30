@@ -23,6 +23,8 @@ function F:GetHeight() return self.h or 0 end
 function F:Show() self.shown = true end
 function F:Hide() self.shown = false end
 function F:IsShown() return self.shown end
+function F:IsVisible() return self.shown end
+function F:SetScript(name, fn) self.scripts = self.scripts or {} self.scripts[name] = fn end
 function F:SetScale(s) self.scale = s end
 function F:ClearAllPoints() self.point = nil end
 function F:SetPoint(...) self.point = { ... } end
@@ -135,16 +137,20 @@ function S.GetPinSet(k) return sets[k] end
 check(API.LentShows("quests") and not API.LentShows("flight") and not API.LentShows("dungeons") and not API.LentShows("nope"),
     "OpenMap's own icons: a set on, with pins")
 
--- OpenMap's party dots off while lent (they move only with the world map open: frozen on the card), back after
-sets.group = { on = true, pins = { 1 } }
-function S.SetPinSetOn(set, on) set.on = on and true or false end
+-- OpenMap's group dots and quests kept up while lent and seen (they're kept up only with the world map open)
+local groupRefreshes, catchUps = 0, {}
+mod.RefreshGroup = function() groupRefreshes = groupRefreshes + 1 end
+mod.QuestsCatchUp = function(stale) catchUps[#catchUps + 1] = stale or false end
 WorldMapFrame.shown = false
+check(not mod.ArtLent() and not mod.LentSeen(), "not lent: OpenMap's own files told so")
 API.LendArt(view, 51)
-check(sets.group.on == false, "OpenMap's party dots off while lent (the card has its own)")
+check(mod.ArtLent() and mod.LentSeen(), "lent and seen: OpenMap's own files told so")
+check(groupRefreshes == 1 and catchUps[1] == true, "just lent: the group's dots and the quests as they are now")
+local canvas = root.parent                -- (OpenMap's canvas in the view: its art moved onto it)
+canvas.scripts.OnUpdate(canvas, 0.6)
+check(groupRefreshes == 2 and catchUps[2] == false, "then kept up while it's seen")
+canvas.scripts.OnUpdate(canvas, 0.1)
+check(groupRefreshes == 2, "twice a second, not every frame")
 API.ReturnArt()
-check(sets.group.on == true, "OpenMap's party dots back as it takes its map back")
-sets.group.on = false
-API.LendArt(view, 51)
-API.ReturnArt()
-check(sets.group.on == false, "party dots turned off in OpenMap: left off")
+check(not mod.ArtLent() and not mod.LentSeen(), "taken back: not lent")
 print(("OpenMap lending: %d checks ok"):format(n))
