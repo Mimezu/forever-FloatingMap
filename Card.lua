@@ -4,12 +4,16 @@
 -- (GamepadCompanion/Passage.lua): a thin brass rim, dark inside, the zone's name above it as in an
 -- old book, and under it, on hover, two thin gold lines: opacity, and how much of it stays while
 -- you move. Drag it anywhere to move it, any edge or corner to size it, the wheel to zoom.
+-- With a map addon installed, small circles at the map's top left pick where the map comes from:
+-- Blizzard's own art, OpenMap's map, and in a dungeon DungeonMap's minimap or DungeonNav's plan.
 --
 -- Blizzard's world map (M, L) is never touched: none of its frames, settings or code, nor
 -- Blizzard's map canvas code (its gamepad cursor code ran on a canvas an addon made taints the
 -- pad). Only the game's map data is read (C_Map, C_MapExplorationInfo, C_QuestLog), and the
 -- quest areas are drawn by a QuestPOIFrame of our own. Its own frames only, so it shows and hides
--- in combat too. The pad: its cursor (point at a line, A) as the mouse.
+-- in combat too. The pad: its cursor (point at a line, A) as the mouse; or, asked for (Focus UI,
+-- its "pad" binding, /fmap pad), MimezuPad's ring on the circles and the lines. Opening the card
+-- never takes the pad.
 -- Open it: its key binding, /fmap, or Gamepad Companion's Choose > Windows > Floating map.
 -- Frame Gambit fades it as a whole: its target is FloatingMapFade, an empty frame over the card whose
 -- alpha Frame Gambit sets; the card's own alpha is its Opacity (and Moving) times that, on the card
@@ -65,6 +69,18 @@ local worldRect                     -- the zone on OpenMap's world: { u0, v0, u1
 local lentView = {}                 -- the view OpenMap's map was last put at
 local pan, panDrag                  -- the centre dragged to (zone 0..1); the drag under way
 local idle = 0                      -- seconds the cursor's been off the card since a pan
+local clock = 0                     -- seconds the card's been open
+local source = "blizzard"           -- where the map comes from now: a key of SOURCES (below)
+-- the source circles: their row (frame), a button each (list), the one under the cursor (over), the
+-- one the pad's ring is on (tip); their look
+local dots = { list = {} }
+local DOTS = { size = 18, gap = 6, x = 6, y = 6, quiet = 0.55 }
+-- DungeonNav's plan of this instance (map, id), the level you're on (level; nil: all), its tiles
+local plan = { tiles = {} }
+-- DungeonMap's minimap on the card: the frame level it was given (held), the view's size it was last
+-- fitted to, why not (/fmap why)
+local mini = { w = 0, h = 0, why = "not tried yet" }
+local padFrame, pad                 -- pad mode: the frame MimezuPad holds while it's on; its handle
 
 ---------------------------------------------------------------------------
 -- Drawing bits
@@ -147,6 +163,187 @@ local function Take(list, i, parent, layer, sub)
 end
 local function HideFrom(list, i) for k = i, #list do list[k]:Hide() end end
 
+local function Call(f, ...)
+    if type(f) ~= "function" then return nil end
+    local ok, a, b, c, d, e = pcall(f, ...)
+    if ok then return a, b, c, d, e end
+    return nil
+end
+local function Fighting() return InCombatLockdown and InCombatLockdown() or false end
+
+---------------------------------------------------------------------------
+-- Where the map comes from. Blizzard: the zone's own art, drawn here from the game's map data.
+-- OpenMap: its map, lent to the card (its local lending hook). In a dungeon or raid: DungeonMap's
+-- live minimap, lent the same way (its DungeonMapAPI), and DungeonNav's plan of the dungeon, drawn
+-- here from its data (DungeonNavData), you on it from its locator (DungeonNavLocator: your
+-- position found from the flight masters' distances). A circle each at the map's top left picks
+-- one; db.source is the choice outdoors, db.sourceIn inside. A choice whose addon can't draw here
+-- (out of the dungeon again, DungeonNav without a plan of this one) falls back to the outdoor
+-- choice, then to Blizzard's art, and is kept for next time (P.Source).
+-- A dungeon source draws you itself: the card's own quests, places and party stay off it.
+---------------------------------------------------------------------------
+local SOURCES = {
+    blizzard = { name = "Blizzard" },
+    openmap = { name = "OpenMap", addon = "OpenMap", icon = "Interface\\Icons\\INV_Misc_Map_01" },
+    dungeonmap = { name = "DungeonMap", addon = "DungeonMap", icon = "Interface\\Icons\\INV_Misc_Map08", marks = false },
+    dungeonnav = { name = "DungeonNav", addon = "DungeonNav", icon = "Interface\\Icons\\INV_Misc_Map03", marks = false },
+}
+
+local function OM() return rawget(_G, "OpenMapAPI") end
+local function DM()
+    local api = rawget(_G, "DungeonMapAPI")
+    return type(api) == "table" and type(api.LendMinimap) == "function" and api or nil
+end
+local function Inside()
+    if not IsInInstance then return false end
+    local inside, kind = IsInInstance()
+    return (inside and (kind == "party" or kind == "raid")) and true or false
+end
+-- DungeonNav's plan of this instance, and the instance's id (nil: none, or a stub without rooms)
+local function Plan()
+    local data = rawget(_G, "DungeonNavData")
+    local id = GetInstanceInfo and select(8, GetInstanceInfo())
+    local map = type(data) == "table" and id and data[id] or nil
+    if not (map and not map.stub and type(map.w2p) == "table" and type(map.groups) == "table") then return nil end
+    return map, id
+end
+local function Available(key)
+    if key == "blizzard" then return true end
+    if key == "openmap" then local om = OM() return (om and om.LendArt) and true or false end
+    if not Inside() then return false end
+    if key == "dungeonmap" then return DM() ~= nil end
+    if key == "dungeonnav" then return rawget(_G, "DungeonNavLocator") ~= nil and Plan() ~= nil end
+    return false
+end
+-- our own marks (quests, places, party) belong on the map now (a dungeon source draws its own)
+local function OwnMarks() return SOURCES[source].marks ~= false end
+
+-- The level of the plan you're on: the smallest room (group) you're in by its box and height, as
+-- DungeonNav's RoomAt finds it; a room on several levels, or none: by the plan's height cuts
+local function LevelAt(map, px, py, z)
+    local best, bestSize
+    for _, g in ipairs(map.groups) do
+        local range, box = g.z, g.box
+        if range and box and z >= range[1] - 3 and z <= range[2] + 3 then
+            local hw, hh = box[3] / 2, box[4] / 2
+            local dx, dy = px - (box[1] + hw), py - (box[2] + hh)
+            if g.r then
+                local a = math.rad(g.r)
+                local c, s = math.cos(a), math.sin(a)
+                dx, dy = dx * c + dy * s, dy * c - dx * s
+            end
+            if math.abs(dx) <= hw + 6 and math.abs(dy) <= hh + 6 then
+                local size = (box[3] + 1) * (box[4] + 1) * (range[2] - range[1] + 1)
+                if not best or size < bestSize then best, bestSize = g, size end
+            end
+        end
+    end
+    if best and #best.levels == 1 then return best.levels[1] end
+    local cuts = map.cuts
+    if not (type(cuts) == "table" and #cuts > 0) then return best and best.levels[1] or nil end
+    local lvl = 1
+    for _, cut in ipairs(cuts) do if z >= cut then lvl = lvl + 1 end end
+    if not best then return lvl end
+    local found, gap = best.levels[1], math.huge
+    for _, l in ipairs(best.levels) do
+        if math.abs(l - lvl) < gap then found, gap = l, math.abs(l - lvl) end
+    end
+    return found
+end
+
+-- You on the plan: 0..1 across and down it, and your level. From the game where it tells (it doesn't
+-- in instances), else from DungeonNav's locator while its fix is fresh. (Positions can be secret on
+-- this client: called through pcall.)
+local FIX_AGE = 2
+local function PlanPos()
+    local map = plan.map
+    if not map then return nil end
+    local x, y, z = UnitPosition and UnitPosition("player")
+    if not x then
+        local loc = rawget(_G, "DungeonNavLocator")
+        local heading, age
+        x, y, z, heading, age = Call(loc and loc.Get)
+        if not (x and y and z and age and age <= FIX_AGE) then return nil end
+    end
+    local t = map.w2p
+    local px, py = t[1] * x + t[2] * y + t[3], t[4] * x + t[5] * y + t[6]
+    return px / map.w, py / map.h, LevelAt(map, px, py, z)
+end
+
+-- DungeonNav's locator, started while its plan is on the card (its own window keeps it going too)
+local function Locate(on)
+    local loc = rawget(_G, "DungeonNavLocator")
+    if not (type(loc) == "table" and plan.id) then return end
+    if on then
+        if card and card:IsShown() and not Call(loc.IsRunning) then Call(loc.Start, plan.id) end
+    elseif Call(loc.IsRunning) then
+        local theirs = rawget(_G, "DungeonNavFrame")
+        if not (theirs and theirs:IsShown()) then Call(loc.Stop) end
+    end
+end
+
+-- A tile of the plan on the art: at its corner, its size; the whole plan's quarter turns (q) in the
+-- texture's corners, a room's own angle in its vertices, as DungeonNav lays them (its RotatedCoords
+-- and LayoutQuad)
+local OTHER_LEVEL = 0.28            -- (DungeonNav's alpha for the rooms off your level)
+local CORNERS = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }
+local function PlanTile(n, file, x, y, w, h, alpha, q, angle)
+    local t = Take(plan.tiles, n, art, "BACKGROUND", -7)
+    t:SetTexture(file, nil, nil, "TRILINEAR")
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", art, "TOPLEFT", x, -y)
+    t:SetSize(w, h)
+    local function corner(i) local c = CORNERS[(i - (q or 0)) % 4 + 1] return c[1], c[2] end
+    local ulx, uly = corner(0)
+    local urx, ury = corner(1)
+    local lrx, lry = corner(2)
+    local llx, lly = corner(3)
+    t:SetTexCoord(ulx, uly, llx, lly, urx, ury, lrx, lry)
+    t:SetAlpha(alpha)
+    t:SetDesaturated(alpha < 1)
+    if angle or t.turned then
+        t.turned = angle ~= nil
+        local a = math.rad(angle or 0)
+        local c, s = math.cos(a), math.sin(a)
+        local hw, hh = w / 2, h / 2
+        for v = 1, 4 do
+            local dx = v <= 2 and -hw or hw
+            local dy = v % 2 == 1 and -hh or hh
+            if angle then t:SetVertexOffset(v, dx * c - dy * s - dx, dy - (dx * s + dy * c))
+            else t:SetVertexOffset(v, 0, 0) end
+        end
+    end
+end
+
+-- The plan: its ground, then the rooms off your level dim, then your level's over them (no level
+-- known: every room full), the same files DungeonNav shows
+local function DrawPlan()
+    local map = plan.map
+    artW, artH = map.w, map.h
+    art:SetSize(artW, artH)
+    HideFrom(tiles, 1) HideFrom(overlays, 1)
+    local n = 0
+    local theirs = rawget(_G, "DungeonNavDB")
+    if type(map.terrain) == "table" and (map.ground == true or not (type(theirs) == "table" and theirs.terrain == false)) then
+        for _, tile in ipairs(map.terrain) do
+            n = n + 1
+            PlanTile(n, tile[1], tile[2], tile[3], tile[4] + 0.6, tile[4] + 0.6, 1, 0, nil)
+        end
+    end
+    for pass = 1, 2 do
+        for _, g in ipairs(map.groups) do
+            local on = not plan.level or P.Has(g.levels or {}, plan.level)
+            if on == (pass == 2) then
+                for _, tile in ipairs(g.tiles or {}) do
+                    n = n + 1
+                    PlanTile(n, tile[1], tile[2], tile[3], tile[4], tile[5], on and 1 or OTHER_LEVEL, map.q, g.r)
+                end
+            end
+        end
+    end
+    HideFrom(plan.tiles, n + 1)
+end
+
 ---------------------------------------------------------------------------
 -- The map: which zone, its art, the parts explored, the quests
 ---------------------------------------------------------------------------
@@ -169,7 +366,17 @@ local function PlayerMap()
     return nil
 end
 
+local Resolve                       -- (below: the source wanted now, applied if it changed)
+
 local function DrawArt()
+    HideFrom(plan.tiles, 1)
+    if source == "dungeonnav" and plan.map then DrawPlan() return end
+    if source == "dungeonmap" then
+        -- (the minimap, a frame of its own in the view: no art of ours under it)
+        artW, artH = nil, nil
+        HideFrom(tiles, 1) HideFrom(overlays, 1)
+        return
+    end
     local layer = HasArt(mapID)
     if not layer then
         artW, artH = nil, nil
@@ -226,7 +433,7 @@ local function QuestsShown() return not GetCVarBool or GetCVarBool("questPOI") ~
 local questsHere = {}
 local function GatherQuests()
     wipe(questsHere)
-    if not (mapID and artW and QuestsShown()) then return end
+    if not (mapID and artW and QuestsShown() and OwnMarks()) then return end
     local list = C_QuestLog.GetQuestsOnMap and C_QuestLog.GetQuestsOnMap(mapID) or {}
     for _, q in ipairs(list) do
         if q.questID and q.x and q.y and not q.isMapIndicatorQuest
@@ -241,7 +448,7 @@ end
 local function DrawBlobs()
     if not blob then return end
     pcall(blob.DrawNone, blob)
-    if not (mapID and artW and QuestsShown()) then return end
+    if not (mapID and artW and QuestsShown() and OwnMarks()) then return end
     pcall(blob.SetMapID, blob, mapID)
     for _, q in ipairs(questsHere) do
         if not q.done then pcall(blob.DrawBlob, blob, q.id, true) end
@@ -255,13 +462,6 @@ end
 -- Every call guarded: a client without one of these simply shows nothing for it.
 ---------------------------------------------------------------------------
 local placesHere, raresHere = {}, {}
-
-local function Call(f, ...)
-    if type(f) ~= "function" then return nil end
-    local ok, a, b = pcall(f, ...)
-    if ok then return a, b end
-    return nil
-end
 
 local function CVarOn(name)
     if not GetCVarBool then return true end
@@ -296,7 +496,7 @@ end
 
 local function GatherPlaces()
     wipe(placesHere)
-    if not (mapID and artW) then return end
+    if not (mapID and artW and OwnMarks()) then return end
     -- flight masters: yours and neutral ones, dim where not found yet
     if C_TaxiMap and Call(C_TaxiMap.ShouldMapShowTaxiNodes, mapID) ~= false then
         local faction = UnitFactionGroup and UnitFactionGroup("player")
@@ -365,7 +565,7 @@ end
 -- rares and treasures: they move and come and go, so read again each second
 local function GatherRares()
     wipe(raresHere)
-    if not (mapID and artW and C_VignetteInfo) then return end
+    if not (mapID and artW and C_VignetteInfo and OwnMarks()) then return end
     for _, guid in ipairs(Call(C_VignetteInfo.GetVignettes) or {}) do
         local info = Call(C_VignetteInfo.GetVignetteInfo, guid)
         if info and info.onWorldMap ~= false and not info.isDead then
@@ -380,6 +580,7 @@ local rectWhy                       -- (/fmap why: OpenMap's error placing the z
 local function ArtID(id) return id and C_Map.GetMapArtID and Call(C_Map.GetMapArtID, id) or nil end
 
 local function Refresh()
+    Resolve()
     -- (a move inside the zone: drawn again only if the map or its art changed)
     if dirty.zone then
         dirty.zone = false
@@ -442,6 +643,16 @@ local function PlayerAt(unit)
     if not x or (x == 0 and y == 0) then return nil end
     return x, y
 end
+-- you, on the map shown (the zone, or DungeonNav's plan)
+local function You()
+    if source ~= "dungeonnav" then return PlayerAt("player") end
+    local ok, x, y, lvl = pcall(PlanPos)
+    if not (ok and x) then return nil end
+    -- (a level change holds for a moment before the plan is drawn again: no flicker at a stair)
+    if lvl ~= plan.want then plan.want, plan.since = lvl, clock end
+    if lvl ~= plan.level and clock - plan.since > 0.4 then plan.level = lvl dirty.map = true end
+    return x, y
+end
 
 -- the view now: the art's scale and top left in the view, the view's size (no table, no closure
 -- made each frame)
@@ -455,6 +666,23 @@ local function Near(vx, vy, name)
     if not (cx and name) then return end
     local d = (vx - cx) * (vx - cx) + (vy - cy) * (vy - cy)
     if d < best then best, bestName, bestX, bestY = d, name, vx, vy end
+end
+
+-- the name of what's under the cursor, above it; a circle's (under the cursor, or under the pad's
+-- ring), under the row
+local function PlaceLabel()
+    local b = dots.over or dots.tip
+    if b and b:IsShown() and b.name then bestName, bestX, bestY = b.name, b.cx, DOTS.y + DOTS.size + 26 end
+    if bestName then
+        if label.text ~= bestName then label.text = bestName label:SetText(bestName) end
+        label:ClearAllPoints()
+        local half = (label:GetStringWidth() or 0) / 2
+        local x = math.max(half + 4, math.min(vW - half - 4, bestX))
+        label:SetPoint("BOTTOM", view, "TOPLEFT", x, -(bestY - 12))
+        label:Show()
+    else
+        label:Hide()
+    end
 end
 
 local function Mark(t, vx, vy)
@@ -543,8 +771,6 @@ end
 -- (OpenMapAPI.LendArt: only OpenMap's own frames move; the world map opening takes them back). Our own
 -- zone art is put away under it; the quest areas, marks and corners go over it.
 ---------------------------------------------------------------------------
-local function OM() return rawget(_G, "OpenMapAPI") end
-
 local function SetLevels(top)
     art:SetFrameLevel(top and top + 1 or levels.art)
     marks:SetFrameLevel(top and top + 3 or levels.marks)
@@ -556,7 +782,7 @@ local why = "not tried yet"          -- (/fmap why: why OpenMap's map isn't on t
 local function Lend()
     local om = OM()
     if lentTop then return end
-    if db.source == "blizzard" then why = "Blizzard's map chosen on the card" return end
+    if source ~= "openmap" then why = SOURCES[source].name .. " chosen on the card" return end
     if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
     if not artW then why = "no map here" return end
     if not worldRect then why = rectWhy or "this zone isn't on OpenMap's world" return end
@@ -589,6 +815,55 @@ local function Unlend(giveBack)
     if not lentTop then dirty.map = true end
 end
 
+---------------------------------------------------------------------------
+-- DungeonMap's minimap on the card (in a dungeon, with DungeonMap): lent by its DungeonMapAPI while
+-- its own M map is closed, into our view, square, fitted to it; its M map opening takes it back (seen
+-- in Layout), the card closing or another source hands it back. Refused in a fight: asked again after.
+---------------------------------------------------------------------------
+local function BorrowMinimap()
+    if mini.held or source ~= "dungeonmap" or not (card and card:IsShown()) then return end
+    local dm = DM()
+    if not dm then mini.why = "DungeonMap not loaded" return end
+    local level = levels.art + 1
+    local ok, held, reason = pcall(dm.LendMinimap, view, level)
+    if not ok then mini.why = "DungeonMap error: " .. tostring(held) return end
+    if not held then mini.why = reason or "refused" return end
+    mini.why = "lent"
+    mini.held = level
+    mini.w, mini.h = view:GetWidth() or 0, view:GetHeight() or 0
+    SetLevels(level)
+end
+local function ReturnMinimap()
+    if not mini.held then return end
+    mini.held = nil
+    local dm = DM()
+    if dm and Call(dm.IsLent) then Call(dm.ReturnMinimap) end
+    SetLevels(nil)
+end
+
+-- The source wanted now (P.Source), applied if it changed: the old map off the card, the new one on
+-- it. Every second, at a zone change, at a pick.
+Resolve = function()
+    local want = P.Source(db, Inside(), Available)
+    if want ~= source then
+        local was = source
+        source = want
+        if was == "openmap" then Unlend(true)
+        elseif was == "dungeonmap" then ReturnMinimap()
+        elseif was == "dungeonnav" then Locate(false) end
+        plan.map, plan.id, plan.level, plan.want = nil, nil, nil, nil
+        if want == "dungeonnav" then
+            plan.map, plan.id = Plan()
+            Locate(true)
+        elseif want == "openmap" then Lend()
+        elseif want == "dungeonmap" then BorrowMinimap() end
+        pan = nil
+        dirty.map, dirty.quests, dirty.places, dirty.rares = true, true, true, true
+        ReadOMKinds()
+    end
+    dots.Draw()                      -- (the circles: drawn again only if the row changed)
+end
+
 local function LentView()
     local om = OM()
     if not (lentTop and om and worldRect) then return end
@@ -608,12 +883,25 @@ local function Layout()
         local om = OM()
         if not (om and om.IsLent and Call(om.IsLent)) or not worldRect then Unlend(true) end
     end
+    -- (DungeonMap took its minimap back: its M map opened; else kept to the view's size)
+    if mini.held then
+        local dm = DM()
+        if not (dm and Call(dm.IsLent)) then
+            mini.held = nil
+            SetLevels(nil)
+        elseif mini.w ~= vW or mini.h ~= vH then
+            mini.w, mini.h = vW, vH
+            Call(dm.Fit)
+        end
+    end
     if not artW or vW <= 0 or vH <= 0 then
         art:Hide() marks:Hide()
+        cx, best, bestName = nil, HOVER, nil
+        PlaceLabel()
         return
     end
     art:Show() marks:Show()
-    local px, py = PlayerAt("player")
+    local px, py = You()
     -- (OpenMap's map round the zone: past its edges, out to the whole world, in to the streets)
     local free = lentTop ~= nil
     local zoom = db.zoom
@@ -644,12 +932,13 @@ local function Layout()
         local es = view:GetEffectiveScale()
         cx, cy = x / es - (view:GetLeft() or 0), (view:GetTop() or 0) - y / es
     end
-    -- the places, then rares, under the quests
-    local n = DrawPlaces(raresHere, DrawPlaces(placesHere, 0))
+    -- the places, then rares, under the quests (none of ours on a dungeon source's map)
+    local own = OwnMarks()
+    local n = own and DrawPlaces(raresHere, DrawPlaces(placesHere, 0)) or 0
     for i = n + 1, #placeMarks do placeMarks[i]:Hide() end
     -- the quests, as Blizzard's map (and OpenMap's) shows them: its round badge, its "?" where one's done,
     -- its "..." where it's still to do (none while OpenMap's map on the card shows them itself)
-    local quests = omHas.quests and NO_QUESTS or questsHere
+    local quests = (omHas.quests or not own) and NO_QUESTS or questsHere
     for i, q in ipairs(quests) do
         local m = questMarks[i]
         if not m then
@@ -672,7 +961,7 @@ local function Layout()
     end
     -- your party: quiet dots (none while OpenMap's map on the card shows its own)
     n = 0
-    for i = 1, omHas.group and 0 or 4 do
+    for i = 1, (omHas.group or not own) and 0 or 4 do
         local unit = "party" .. i
         local x, y
         if UnitExists and UnitExists(unit) then x, y = PlayerAt(unit) end
@@ -701,17 +990,7 @@ local function Layout()
     else
         arrow:Hide()
     end
-    -- the name of what's under the cursor, above it
-    if bestName then
-        if label.text ~= bestName then label.text = bestName label:SetText(bestName) end
-        label:ClearAllPoints()
-        local half = (label:GetStringWidth() or 0) / 2
-        local x = math.max(half + 4, math.min(vW - half - 4, bestX))
-        label:SetPoint("BOTTOM", view, "TOPLEFT", x, -(bestY - 12))
-        label:Show()
-    else
-        label:Hide()
-    end
+    PlaceLabel()
 end
 
 ---------------------------------------------------------------------------
@@ -738,6 +1017,8 @@ local function Line(key, label, range, y)
     row:SetSize(LABEL_W + LINE_W + 44, 16)
     row:SetPoint("TOPLEFT", box, "BOTTOMLEFT", R - 2, y)
     row.key, row.lo, row.hi = key, range[1], range[2]
+    -- (pad mode: the line is one stop of the ring, left / right move its bead)
+    row.padNudge = function(dir) SetValue(row, db[row.key] + dir * STEP) end
     row.label = row:CreateFontString(nil, "OVERLAY")
     Ink(row.label, BODY_FONT, 10, MIST)
     row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
@@ -876,6 +1157,190 @@ local function Grips()
 end
 
 ---------------------------------------------------------------------------
+-- The source circles: a small round button each at the map's top left, under the zone's name,
+-- Blizzard first (the game's WoW mark), then each map addon that can draw here (its own icon),
+-- in a row; none when no addon can. The one on the card has a thick gold ring, the others a thin
+-- brass one. Quiet, brighter while the cursor's on the card; hover one: its name, under the row.
+---------------------------------------------------------------------------
+function dots.Circle(i)
+    local b = dots.list[i]
+    if b then return b end
+    local D = DOTS.size
+    b = CreateFrame("Button", nil, dots.frame)
+    b:SetSize(D, D)
+    b:SetPoint("TOPLEFT", dots.frame, "TOPLEFT", (i - 1) * (D + DOTS.gap), 0)
+    b.cx = DOTS.x + (i - 1) * (D + DOTS.gap) + D / 2            -- (its centre in the view, for its name)
+    b.ring = Tex(b, "ARTWORK", 0, DISC, BRASS, 1)
+    b.ring:SetAllPoints(b)
+    b.fill = Tex(b, "ARTWORK", 1, DISC, DARK, 1)
+    b.fill:SetPoint("CENTER")
+    b.icon = b:CreateTexture(nil, "ARTWORK", nil, 2)
+    b.icon:SetSize(D - 6, D - 6)
+    b.icon:SetPoint("CENTER")
+    -- (a square icon cut round)
+    local mask = b.CreateMaskTexture and b:CreateMaskTexture()
+    if mask and mask.SetTexture then
+        mask:SetTexture(DISC, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(b.icon)
+        pcall(b.icon.AddMaskTexture, b.icon, mask)
+    end
+    b.letter = b:CreateFontString(nil, "OVERLAY")
+    Ink(b.letter, TITLE_FONT, 12, PARCHMENT)
+    b.letter:SetJustifyH("CENTER")
+    b.letter:SetPoint("CENTER", 0, 0)
+    b:SetScript("OnEnter", function(self) dots.over = self end)
+    b:SetScript("OnLeave", function(self) if dots.over == self then dots.over = nil end end)
+    b:SetScript("OnHide", function(self) if dots.over == self then dots.over = nil end end)
+    b:SetScript("OnClick", function(self) API.SetSource(self.key) end)
+    b.padTip = function(self, shown) dots.tip = shown and self or nil end     -- (the ring on it: its name)
+    dots.list[i] = b
+    return b
+end
+
+-- Blizzard's: the game's WoW mark (its Battle.net client icon); an addon's: its own icon (its TOC)
+function dots.Icon(b, key)
+    local s = SOURCES[key]
+    b.letter:SetText("")
+    b.icon:Show()
+    if key == "blizzard" then
+        local atlas = Atlas("Battlenet-ClientIcon-WoW") or Atlas("UI-ChatIcon-WoW")
+        if atlas then b.icon:SetAtlas(atlas) b.icon:SetTexCoord(0, 1, 0, 1)
+        else b.icon:Hide() b.letter:SetText("W") end
+        return
+    end
+    local file = C_AddOns and C_AddOns.GetAddOnMetadata and Call(C_AddOns.GetAddOnMetadata, s.addon, "IconTexture")
+    b.icon:SetTexture(file or s.icon)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+end
+
+function dots.Ring(b, active)
+    local c = active and WISE or BRASS
+    b.ring:SetVertexColor(c[1], c[2], c[3], active and 1 or 0.7)
+    local inner = active and DOTS.size - 4 or DOTS.size - 2     -- (the ring: 2 px gold, or 1 px brass)
+    b.fill:SetSize(inner, inner)
+end
+
+-- The row as it should be now (P.Shown): drawn again only when it changes
+function dots.Draw()
+    local keys = P.Shown(Available)
+    local sig = table.concat(keys, " ") .. ">" .. source
+    if dots.sig == sig then return end
+    dots.sig = sig
+    for i, key in ipairs(keys) do
+        local b = dots.Circle(i)
+        if b.key ~= key then
+            b.key, b.name = key, SOURCES[key].name
+            dots.Icon(b, key)
+        end
+        dots.Ring(b, key == source)
+        b:Show()
+    end
+    for i = #keys + 1, #dots.list do dots.list[i]:Hide() end
+    if #keys > 0 then dots.frame:Show() else dots.frame:Hide() end
+    if pad then pad:Refresh() end
+end
+-- the circle of the source on the card (the pad's ring starts there)
+function dots.Active()
+    for _, b in ipairs(dots.list) do
+        if b:IsShown() and b.key == source then return b end
+    end
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- Pad mode: MimezuPad's ring on the circles and the lines, on a frame of the card's shown only while
+-- it's on (the library's stack takes the most recently shown attached window; hiding it lets go).
+-- D-pad: between them (left / right on a line move its bead); A picks; B gives the pad back; L1 / R1
+-- step the map; L2 / R2 zoom. The sticks are never taken. Out of combat (the library's rule). Asked
+-- for by Focus UI (below), the "pad" binding or /fmap pad; opening the card never takes it.
+---------------------------------------------------------------------------
+local ZOOM_KEYS = { PADLTRIGGER = -1, PADRTRIGGER = 1 }
+local function PadOn() return padFrame ~= nil and padFrame:IsShown() end
+
+-- a notch in or out (the wheel, L2 / R2): the zoom shown goes on from there, within what the map
+-- round the zone allows; the minimap on the card zooms itself
+local function Zoom(delta)
+    if source == "dungeonmap" then
+        local dm = DM()
+        if dm then Call(dm.Zoom, delta) end
+        return
+    end
+    local lo, hi = P.ZOOM[1], P.ZOOM[2]
+    if lentTop then lo, hi = P.WorldZoom(vW, vH, artW or 1, artH or 1, worldRect), P.ZOOM_FREE[2] end
+    db.zoom = P.Clamp(P.Clamp(db.zoom, lo, hi) * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), lo, hi)
+end
+
+local function BuildPad()
+    padFrame = CreateFrame("Frame", nil, card)
+    padFrame:SetAllPoints(card)
+    padFrame:Hide()
+    local lib = rawget(_G, "MimezuPad")
+    if not (type(lib) == "table" and type(lib.Attach) == "function") then return end
+    pad = lib.Attach(padFrame, {
+        controls = function()
+            local out = {}
+            for _, b in ipairs(dots.list) do if b:IsShown() then out[#out + 1] = b end end
+            for _, row in ipairs(lines) do out[#out + 1] = row end
+            return out
+        end,
+        first = dots.Active,
+        tabs = function(dir) API.Next(dir) end,
+        -- (the zoom in own: the focus stays where it is; groups and hasGroups put L2 / R2 in the legend)
+        own = function(button)
+            local dir = ZOOM_KEYS[button]
+            if not dir then return false end
+            Zoom(dir)
+            return true
+        end,
+        groups = function() return false end,
+        hasGroups = function() return true end,
+        close = function() API.Pad(false) end,
+        footer = { card, "BOTTOMLEFT", PAD + R - 2, 4 },
+        words = { PADSHOULDERS = "Map", PADTRIGGERS = "Zoom" },
+    })
+end
+
+---------------------------------------------------------------------------
+-- Focus UI (Blizzard's TOGGLEUIFOCUS binding) on the card: with the card open and no window of the
+-- game's to focus, it puts the pad on the card, and takes it off again. Read only: a post-hook on
+-- the gamepad focus manager's ToggleUIFocus (hooksecurefunc; nothing of Blizzard's written, no
+-- panel code called: GamepadCompanion/docs/PAD-HANDBACK-TAINT.md). The game focusing a window of
+-- its own (Focus UI with one open, or a window opening focused) takes the pad off the card.
+---------------------------------------------------------------------------
+local Focus = { hooked = false }
+function Focus.Manager()
+    local gm = rawget(_G, "GamepadMode")
+    local m = type(gm) == "table" and gm.FrameControlsManager
+    return type(m) == "table" and m or nil
+end
+function Focus.Toggled()
+    local m = Focus.Manager()
+    if not m then return end
+    if m.isUIFocused then API.Pad(false) return end                 -- (a window of the game's has it)
+    if Fighting() then return end
+    local shown = type(m.shownFrames) == "table" and #m.shownFrames or 0
+    if shown > 0 then API.Pad(false) return end                      -- (the game let go of its window: so do we)
+    if not API.IsShown() then return end
+    API.Pad(not PadOn())
+    -- (the game just said "No interface frame to focus!": not so. UIErrorsFrame:Clear is a widget
+    -- method, nothing of Blizzard's Lua is written)
+    local errors = rawget(_G, "UIErrorsFrame")
+    if errors and type(errors.Clear) == "function" then pcall(errors.Clear, errors) end
+end
+function Focus.Hook()
+    if Focus.hooked or type(hooksecurefunc) ~= "function" then return end
+    local m = Focus.Manager()
+    if not (m and type(m.ToggleUIFocus) == "function") then return end
+    Focus.hooked = true
+    hooksecurefunc(m, "ToggleUIFocus", Focus.Toggled)
+    for _, name in ipairs({ "SetUIFocusState", "FrameShown" }) do
+        if type(m[name]) == "function" then
+            hooksecurefunc(m, name, function(self) if self.isUIFocused and PadOn() then API.Pad(false) end end)
+        end
+    end
+end
+
+---------------------------------------------------------------------------
 -- The card
 ---------------------------------------------------------------------------
 local function IsMoving()
@@ -883,22 +1348,26 @@ local function IsMoving()
     return GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0
 end
 
-local clock, since, lendWait = 0, 0, 0
+local since, lendWait = 0, 0
 local linesShown = true              -- (the lines' fade and glow run only while they show)
 local function Tick(_, dt)
     clock = clock + dt
     since = since + dt
     if dirty.zone or dirty.map or dirty.quests or dirty.blobs or dirty.places or dirty.rares then Refresh() end
-    -- (the zone can change without an event the card hears: checked now and then)
+    -- (the zone can change without an event the card hears: checked now and then; the sources too)
     if since > 1 then
         since = 0
         dirty.zone, dirty.rares = true, true
+        Resolve()
         ReadOMKinds()
+        if source == "dungeonnav" then Locate(true) end     -- (DungeonNav's window closing stopped it)
     end
+    -- (a lent map, free again: borrowed back)
     lendWait = lendWait + dt
-    if not lentTop and lendWait > 0.25 then
+    if lendWait > 0.25 then
         lendWait = 0
-        Lend()
+        if not lentTop then Lend() end
+        if not mini.held then BorrowMinimap() end
     end
     -- a drag inside the map pans it; a few seconds after the cursor leaves the card, it eases back to you
     if panDrag and artW and vS > 0 then
@@ -911,7 +1380,7 @@ local function Tick(_, dt)
     if pan and not panDrag then
         if card:IsMouseOver() then idle = 0 else idle = idle + dt end
         if idle > 3 then
-            local px, py = PlayerAt("player")
+            local px, py = You()
             px, py = px or 0.5, py or 0.5
             pan.x, pan.y = P.Step(pan.x, px, dt, 3), P.Step(pan.y, py, dt, 3)
             if math.abs(pan.x - px) < 0.002 and math.abs(pan.y - py) < 0.002 then pan = nil end
@@ -922,7 +1391,8 @@ local function Tick(_, dt)
         else DragLine(dragging) end
     end
     Layout()
-    local hovered = card:IsMouseOver() or dragging ~= nil or moving or sizing
+    -- (pad mode: as the cursor on it, the lines and circles in reach)
+    local hovered = card:IsMouseOver() or dragging ~= nil or moving or sizing or PadOn()
     alpha = P.Step(alpha, P.Target(db.opacity, db.moving, IsMoving(), hovered), dt, 5)
     local a = alpha * (fade:GetAlpha() or 1)
     if a ~= shownAlpha then shownAlpha = a card:SetAlpha(a) end
@@ -931,7 +1401,7 @@ local function Tick(_, dt)
     if barsAlpha > 0.005 or linesShown then
         linesShown = barsAlpha > 0.005
         hint:SetAlpha(barsAlpha * ((gripOver or sizing) and 1 or 0.7))
-        card.source:SetAlpha(barsAlpha)
+        dots.frame:SetAlpha(DOTS.quiet + (1 - DOTS.quiet) * barsAlpha)      -- (the circles: quiet, brighter on hover)
         for _, row in ipairs(lines) do
             row:SetAlpha(barsAlpha)
             row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
@@ -940,7 +1410,8 @@ local function Tick(_, dt)
     end
 end
 
-local function Build()
+-- the card, its box and the map in it
+local function BuildBox()
     card = CreateFrame("Frame", "FloatingMapCard", UIParent)
     card:SetFrameStrata("MEDIUM")
     card:SetToplevel(true)
@@ -983,12 +1454,7 @@ local function Build()
     end)
     view:SetScript("OnMouseUp", function() panDrag = nil end)
     view:SetScript("OnHide", function() panDrag = nil end)
-    view:SetScript("OnMouseWheel", function(_, delta)
-        -- (the zoom shown: the wheel goes on from there, within what the map round the zone allows)
-        local lo, hi = P.ZOOM[1], P.ZOOM[2]
-        if lentTop then lo, hi = P.WorldZoom(vW, vH, artW or 1, artH or 1, worldRect), P.ZOOM_FREE[2] end
-        db.zoom = P.Clamp(P.Clamp(db.zoom, lo, hi) * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), lo, hi)
-    end)
+    view:SetScript("OnMouseWheel", function(_, delta) Zoom(delta) end)
     art = CreateFrame("Frame", nil, view)
     art:SetSize(1, 1)
     local ok, poi = pcall(CreateFrame, "QuestPOIFrame", nil, art)
@@ -1008,9 +1474,6 @@ local function Build()
     marks = CreateFrame("Frame", nil, view)
     marks:SetAllPoints(view)
     marks:SetFrameLevel(art:GetFrameLevel() + 10)
-    label = marks:CreateFontString(nil, "OVERLAY")
-    Ink(label, BODY_FONT, 11, PARCHMENT)
-    label:Hide()
     arrow = marks:CreateTexture(nil, "OVERLAY", nil, 7)
     -- (Blizzard's map arrow, as OpenMap's; the minimap's on a client without it)
     if Atlas("UI-WorldMapArrow") then
@@ -1034,6 +1497,21 @@ local function Build()
         t:SetSize(r, r)
         t:SetPoint(corner, box, corner, s[1] * INSET, s[2] * INSET)
     end
+    -- the name of what's under the cursor (over the map, over a lent map's frames: on corners)
+    label = corners:CreateFontString(nil, "OVERLAY")
+    Ink(label, BODY_FONT, 11, PARCHMENT)
+    label:Hide()
+    -- the source circles, in a row at the map's top left (over a lent map too)
+    dots.frame = CreateFrame("Frame", nil, corners)
+    dots.frame:SetSize(4 * (DOTS.size + DOTS.gap), DOTS.size)
+    dots.frame:SetPoint("TOPLEFT", view, "TOPLEFT", DOTS.x, -DOTS.y)
+    dots.frame:SetAlpha(DOTS.quiet)
+    dots.frame:Hide()
+end
+
+-- the name's band above, the lines under the map, the grip, the pad
+local function Build()
+    BuildBox()
     -- the zone's name; its band moves the card too
     card.title = body:CreateFontString(nil, "OVERLAY")
     Ink(card.title, TITLE_FONT, 18, PARCHMENT)
@@ -1046,33 +1524,12 @@ local function Build()
     handle:RegisterForDrag("LeftButton")
     handle:SetScript("OnDragStart", StartMove)
     handle:SetScript("OnDragStop", StopMove)
-    -- the map's source, a word at the name band's right while the cursor's on the card: OpenMap's map,
-    -- or Blizzard's own (the zone's or dungeon's art); a click switches
-    local src = CreateFrame("Button", nil, body)
-    src:SetFrameLevel(handle:GetFrameLevel() + 2)
-    src.text = src:CreateFontString(nil, "OVERLAY")
-    Ink(src.text, BODY_FONT, 10, MIST)
-    src.text:SetPoint("RIGHT", src, "RIGHT", 0, 0)
-    src:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 6)
-    src:SetHeight(16)
-    local function Word()
-        src.text:SetText(db.source == "blizzard" and "Blizzard" or "OpenMap")
-        src:SetWidth(math.max(30, (src.text:GetStringWidth() or 40) + 4))
-    end
-    src:SetScript("OnEnter", function() src.text:SetTextColor(WISE[1], WISE[2], WISE[3]) end)
-    src:SetScript("OnLeave", function() src.text:SetTextColor(MIST[1], MIST[2], MIST[3]) end)
-    src:SetScript("OnClick", function()
-        API.SetSource(db.source == "blizzard" and "openmap" or "blizzard")
-        Word()
-    end)
-    src:SetAlpha(0)
-    Word()
-    card.source = src
     Line("opacity", "Opacity", P.OPACITY, -6)
     Line("moving", "Moving", P.MOVING, -22)
     for _, row in ipairs(lines) do row:SetAlpha(0) end
     Grips()
     levels.grip = grip:GetFrameLevel()
+    BuildPad()
     card:SetScript("OnUpdate", Tick)
     card:SetScript("OnHide", function() StopMove() StopSize() panDrag = nil end)
     Place()
@@ -1098,34 +1555,58 @@ function API.Show()
     card:SetAlpha(shownAlpha)
     card:Show()
     db.shown = true
+    BorrowMinimap()
+    if source == "dungeonnav" then Locate(true) end
 end
 -- (OpenMap's map stays borrowed while the card is closed, hidden with it, so it opens at once; the
--- world map opening takes it back as ever)
+-- world map opening takes it back as ever. The minimap goes home, the locator stops, the pad lets go.)
 function API.Hide()
     pan, panDrag = nil, nil
+    if padFrame then padFrame:Hide() end
+    ReturnMinimap()
     if card then card:Hide() end
+    Locate(false)
     db.shown = false
 end
 function API.Toggle() if API.IsShown() then API.Hide() else API.Show() end end
 
--- the map on the card: "openmap" (OpenMap's map, when it can lend it) or "blizzard" (the zone's own art)
-function API.SetSource(source)
-    db.source = source == "blizzard" and "blizzard" or "openmap"
-    if db.source == "blizzard" then
-        Unlend(true)              -- (OpenMap's map handed back; our art drawn again)
-    elseif card then
-        Lend()
-    end
-    ReadOMKinds()
-    dirty.quests, dirty.places = true, true
-    if card and card.source then card.source.text:SetText(db.source == "blizzard" and "Blizzard" or "OpenMap") end
+-- the map on the card: a key of SOURCES ("blizzard", "openmap", "dungeonmap", "dungeonnav"), the choice
+-- for here (outdoors: Blizzard or OpenMap). A source that can't draw here falls back (P.Source)
+function API.SetSource(key)
+    if not SOURCES[key] then return end
+    if Inside() then db.sourceIn = key
+    elseif P.OUTDOORS[key] then db.source = key
+    else return end
+    if card then Resolve() end
 end
-function API.Source() return db.source end
+function API.Source() return source end
+-- the next circle (dir 1 / -1), round the row; nothing with no circles
+function API.Next(dir)
+    local key = P.Next(P.Shown(Available), source, dir)
+    if key then API.SetSource(key) end
+end
+-- pad mode on (the card opened if closed), off, or the other way (nil)
+function API.Pad(on)
+    if on == nil then on = not PadOn() end
+    if not on then
+        if padFrame then padFrame:Hide() end
+        return
+    end
+    if not API.IsShown() then API.Show() end
+    if not pad or PadOn() then return end
+    barsAlpha = 1                     -- (the lines in the ring's reach at once)
+    padFrame:Show()
+end
+function API.PadOn() return PadOn() end
 
 function FloatingMap_Toggle() API.Toggle() end
+function FloatingMap_Pad() API.Pad() end
+function FloatingMap_Next() API.Next(1) end
 
 BINDING_HEADER_FLOATINGMAP = "Floating Map"
 _G["BINDING_NAME_FLOATINGMAP_TOGGLE"] = "Floating map"
+_G["BINDING_NAME_FLOATINGMAP_PAD"] = "Floating map: pad"
+_G["BINDING_NAME_FLOATINGMAP_NEXT"] = "Floating map: next map"
 
 SLASH_FLOATINGMAP1 = "/fmap"
 SLASH_FLOATINGMAP2 = "/floatingmap"
@@ -1135,8 +1616,14 @@ SlashCmdList.FLOATINGMAP = function(msg)
         for _, k in ipairs({ "w", "h", "place", "opacity", "moving", "zoom" }) do db[k] = P.DEFAULTS[k] end
         if card then Place() DrawLines() end
         print("|cfff5cc6bFloating Map|r reset")
+    elseif msg == "pad" then
+        API.Pad()
+    elseif msg == "next" then
+        API.Next(1)
     elseif msg == "why" then
-        print(("|cfff5cc6bFloating Map|r OpenMap: %s"):format(lentTop and "on the card" or why))
+        print(("|cfff5cc6bFloating Map|r %s on the card. OpenMap: %s. DungeonMap: %s. Focus UI: %s."):format(
+            SOURCES[source].name, lentTop and "on the card" or why, mini.held and "on the card" or mini.why,
+            Focus.hooked and "hooked" or "not hooked"))
     else
         API.Toggle()
     end
@@ -1173,6 +1660,7 @@ events:SetScript("OnEvent", function(_, event, name)
         FloatingMapDB = P.Fill(FloatingMapDB)
         db = FloatingMapDB
     elseif event == "PLAYER_LOGIN" then
+        Focus.Hook()
         if db.shown then API.Show() end
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
@@ -1189,6 +1677,7 @@ events:SetScript("OnEvent", function(_, event, name)
     elseif placeEvent[event] then
         dirty.places = true
     else
+        if event == "PLAYER_ENTERING_WORLD" then Focus.Hook() end
         dirty.map, dirty.quests, dirty.places, dirty.rares = true, true, true, true
     end
 end)

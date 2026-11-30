@@ -24,6 +24,34 @@ eq(db.place, false, "NaN place dropped")
 db = P.Fill({ shown = true, on = true, place = { "TOPLEFT", "BOTTOMLEFT", 12, 300 } })
 eq(db.shown, true, "shown kept"); eq(db.on, nil, "old switch dropped"); eq(db.place[3], 12, "place kept")
 eq(P.Fill({ opacity = "x" }).opacity, 0.2, "junk opacity")
+-- the sources: the outdoor choice Blizzard or OpenMap, the dungeon choice any; junk put right
+eq(db.source, "openmap", "OpenMap outdoors by default"); eq(db.sourceIn, "blizzard", "Blizzard inside by default")
+eq(P.Fill({ source = "dungeonmap" }).source, "openmap", "a dungeon source outdoors: dropped")
+eq(P.Fill({ sourceIn = "dungeonnav" }).sourceIn, "dungeonnav", "a dungeon choice kept")
+eq(P.Fill({ sourceIn = "nope" }).sourceIn, "blizzard", "junk dungeon choice dropped")
+
+-- the source wanted: the choice for here if its addon can draw here, else the outdoor one, else Blizzard
+local can = { blizzard = true, openmap = true, dungeonmap = false, dungeonnav = true }
+local function avail(k) return can[k] end
+local s = { source = "openmap", sourceIn = "dungeonmap" }
+eq(P.Source(s, false, avail), "openmap", "outdoors: the outdoor choice")
+eq(P.Source(s, true, avail), "openmap", "inside, its addon can't draw here: the outdoor choice")
+can.dungeonmap = true
+eq(P.Source(s, true, avail), "dungeonmap", "inside, it can: the dungeon choice")
+eq(s.sourceIn, "dungeonmap", "the choice itself kept")
+can.openmap, can.dungeonmap = false, false
+eq(P.Source(s, true, avail), "blizzard", "nothing can: Blizzard")
+eq(P.Source(s, false, avail), "blizzard", "outdoors without OpenMap: Blizzard")
+-- the circles: none without an addon; Blizzard first, then the addons in order
+can.openmap, can.dungeonnav = false, false
+eq(#P.Shown(avail), 0, "no addon usable: no circles")
+can.openmap, can.dungeonnav = true, true
+eq(table.concat(P.Shown(avail), " "), "blizzard openmap dungeonnav", "Blizzard, then the addons that can")
+-- the next circle round the row
+local keys = P.Shown(avail)
+eq(P.Next(keys, "blizzard", 1), "openmap", "next"); eq(P.Next(keys, "dungeonnav", 1), "blizzard", "round")
+eq(P.Next(keys, "blizzard", -1), "dungeonnav", "back round"); eq(P.Next(keys, "dungeonmap", 1), "blizzard", "not in the row: the first")
+eq(P.Next({}, "blizzard", 1), nil, "no circles: nothing")
 
 -- the alpha wanted
 eq(P.Target(0.8, 0.5, false, false), 0.8, "still")

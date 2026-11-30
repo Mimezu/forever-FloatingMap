@@ -352,16 +352,21 @@ assert(TilesShown() == 12, "our own tiles back when OpenMap takes its map")
 om.mapOpen = false
 for _ = 1, 20 do card.scripts.OnUpdate(card, 1 / 60) end
 assert(om.lent, "lent again a moment after it's free")
--- the source word: Blizzard's own map (OpenMap's handed back, never borrowed again), then OpenMap's again
-local src = card.source
-assert(rawget(src.text, "text") == "OpenMap", "the source word: OpenMap")
-src.scripts.OnClick(src)
+-- the source circles (with OpenMap: Blizzard, OpenMap): a click on Blizzard's hands OpenMap's map back
+-- (never borrowed again), a click on OpenMap's takes it again. (tests/Sources.lua has the rest)
+local function Dot(key)
+    for _, f in ipairs(frames) do if f.kind == "Button" and rawget(f, "key") == key then return f end end
+end
+local blizzard, openmap = Dot("blizzard"), Dot("openmap")
+assert(blizzard and openmap and blizzard.shown and openmap.shown, "two circles: Blizzard, OpenMap")
+assert(FloatingMapAPI.Source() == "openmap", "OpenMap's map on the card")
+blizzard.scripts.OnClick(blizzard)
 for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(not om.lent and FloatingMapDB.source == "blizzard" and rawget(src.text, "text") == "Blizzard", "Blizzard's map: OpenMap's handed back")
+assert(not om.lent and FloatingMapDB.source == "blizzard" and FloatingMapAPI.Source() == "blizzard", "Blizzard's map: OpenMap's handed back")
 assert(TilesShown() == 12, "Blizzard's map: the zone's own art")
-src.scripts.OnClick(src)
+openmap.scripts.OnClick(openmap)
 card.scripts.OnUpdate(card, 1 / 60)
-assert(om.lent and FloatingMapDB.source == "openmap" and rawget(src.text, "text") == "OpenMap", "OpenMap's map again")
+assert(om.lent and FloatingMapDB.source == "openmap" and FloatingMapAPI.Source() == "openmap", "OpenMap's map again")
 om.returned = nil
 -- closing the card keeps OpenMap's map (hidden with it): it opens again at once, nothing redrawn
 local lends = 0

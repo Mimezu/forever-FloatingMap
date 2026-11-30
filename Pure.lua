@@ -3,8 +3,13 @@ local _, ns = ...
 local P = {}
 ns.P = P
 
-P.DEFAULTS = { shown = false, w = 520, h = 340, place = false, opacity = 1, moving = 0.6, zoom = 1, source = "openmap" }
+P.DEFAULTS = { shown = false, w = 520, h = 340, place = false, opacity = 1, moving = 0.6, zoom = 1,
+    source = "openmap", sourceIn = "blizzard" }
 P.MIN_W, P.MIN_H = 320, 200          -- the map's own box, smallest
+-- where the map comes from: the circles' order. Outdoors: Blizzard's own art or OpenMap's map
+-- (db.source); in a dungeon or raid, DungeonMap's minimap and DungeonNav's plan too (db.sourceIn)
+P.SOURCES = { "blizzard", "openmap", "dungeonmap", "dungeonnav" }
+P.OUTDOORS = { blizzard = true, openmap = true }
 P.OPACITY = { 0.2, 1 }               -- the opacity line's ends
 P.MOVING = { 0.1, 1 }                -- the moving line's ends: a share of the opacity (never 0: an
                                      --  unseen map still takes the clicks)
@@ -21,6 +26,40 @@ end
 P.POINTS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
     BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
 
+function P.Has(list, v)
+    for _, x in ipairs(list) do if x == v then return true end end
+    return false
+end
+
+-- The source wanted now: the choice for here (inside: db.sourceIn; else db.source) if its addon can
+-- draw here (avail(key)), else the outdoor choice, else Blizzard's own art. The choice itself is kept.
+function P.Source(db, inside, avail)
+    local want = inside and db.sourceIn or db.source
+    if avail(want) then return want end
+    if inside and avail(db.source) then return db.source end
+    return "blizzard"
+end
+
+-- The circles to show: Blizzard first, then each map addon that can draw here, in P.SOURCES' order;
+-- none at all when no addon can (Blizzard's map needs no picking then)
+function P.Shown(avail)
+    local keys = {}
+    for _, key in ipairs(P.SOURCES) do
+        if key == "blizzard" or avail(key) then keys[#keys + 1] = key end
+    end
+    if #keys < 2 then return {} end
+    return keys
+end
+
+-- The next circle from the current one, round the row (dir 1 / -1); nil with none to step to
+function P.Next(keys, current, dir)
+    if #keys < 2 then return nil end
+    for i, key in ipairs(keys) do
+        if key == current then return keys[(i - 1 + (dir or 1)) % #keys + 1] end
+    end
+    return keys[1]
+end
+
 -- The saved table, every field there and sane
 function P.Fill(db)
     if type(db) ~= "table" then db = {} end
@@ -29,7 +68,8 @@ function P.Fill(db)
     end
     db.shown = db.shown and true or false
     db.on = nil
-    if db.source ~= "blizzard" then db.source = "openmap" end   -- (the map: OpenMap's, or Blizzard's own art)
+    if not P.OUTDOORS[db.source] then db.source = "openmap" end
+    if not P.Has(P.SOURCES, db.sourceIn) then db.sourceIn = "blizzard" end
     db.w = math.floor(P.Clamp(db.w, P.MIN_W, 4000) + 0.5)
     db.h = math.floor(P.Clamp(db.h, P.MIN_H, 3000) + 0.5)
     db.opacity = P.Clamp(db.opacity, P.OPACITY[1], P.OPACITY[2])
