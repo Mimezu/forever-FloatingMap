@@ -356,5 +356,31 @@ handle.scripts.OnDragStart(handle)
 assert(card.calls.StartMoving, "the name's band moves the card")
 handle.scripts.OnDragStop(handle)
 _G.OpenMapAPI = nil
+
+-- one grip sizes the card, both ways: the lower right corner; its beads only while on the map
+local grips = {}
+for _, f in ipairs(frames) do
+    if f.scripts.OnMouseDown and f.scripts.OnEnter and f ~= view then
+        card.calls.StartSizing = nil
+        f.scripts.OnMouseDown(f, "LeftButton")
+        if card.calls.StartSizing then grips[#grips + 1] = card.calls.StartSizing[1] end
+        f.scripts.OnMouseUp(f, "LeftButton")
+    end
+end
+assert(#grips == 1 and grips[1] == "BOTTOMRIGHT", "one grip, the lower right corner: " .. table.concat(grips, ","))
+local hint
+for _, f in ipairs(frames) do
+    local n = 0
+    for _, c in ipairs(frames) do if c.parent == f and c.kind == "Texture" then n = n + 1 end end
+    if n == 12 and f.kind == "Frame" then hint = f end      -- (six beads, each on a dark one)
+end
+assert(hint, "the corner's beads")
+MOUSE_OVER = false
+for _ = 1, 120 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(hint.alpha < 0.01, "the beads hidden off the map")
+MOUSE_OVER = true
+for _ = 1, 60 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(hint.alpha > 0.5, "the beads on the map")
+MOUSE_OVER = false
 assert(#touched == 0, "Blizzard's map touched: " .. table.concat(touched, ", "))
 io.write("FloatingMap smoke: ok\n")

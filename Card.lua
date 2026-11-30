@@ -54,6 +54,7 @@ local tiles, overlays, questMarks, partyDots, placeMarks = {}, {}, {}, {}, {}
 local dirty = { map = true, quests = true, places = true, rares = true, zone = false, blobs = false }
 local label                         -- the name of what's under the cursor
 local corners                       -- the box's rounded corners, over the map
+local grip, hint, gripOver           -- the corner that sizes the card, its beads, the cursor on it
 local levels                        -- art, marks and corners' own frame levels
 local lentTop                       -- OpenMap's map lent to the card: the top frame level it took
 local worldRect                     -- the zone on OpenMap's world: { u0, v0, u1, v1 }
@@ -510,6 +511,7 @@ local function SetLevels(top)
     art:SetFrameLevel(top and top + 1 or levels.art)
     marks:SetFrameLevel(top and top + 3 or levels.marks)
     corners:SetFrameLevel(top and top + 6 or levels.corners)
+    grip:SetFrameLevel(top and top + 9 or levels.grip)
 end
 
 local why = "not tried yet"          -- (/fmap why: why OpenMap's map isn't on the card)
@@ -806,36 +808,33 @@ local function Cursor(on)
     if on then pcall(SetCursor, "UI_RESIZE_CURSOR") else pcall(ResetCursor) end
 end
 
--- the edges and corners that size the card: a thin catch along each, mostly outside the box
-local GRIPS = {
-    { "BOTTOMRIGHT", 18, 18 }, { "BOTTOMLEFT", 18, 18 }, { "TOPRIGHT", 18, 18 }, { "TOPLEFT", 18, 18 },
-    { "RIGHT", 8, 0 }, { "LEFT", 8, 0 }, { "BOTTOM", 0, 8 },
-}
+-- One grip sizes the card, both ways: the lower right corner, its catch over the corner (half on the
+-- map, half past it). A small triangle of gold beads shows it while the cursor is on the map, as a
+-- flight's stops (Passage.lua), brighter while the grip's under the cursor.
+local GRIP = 26
+local BEADS = { { 1, 1 }, { 2, 1 }, { 1, 2 }, { 3, 1 }, { 2, 2 }, { 1, 3 } }   -- (from the corner inward)
 local function Grips()
-    for _, g in ipairs(GRIPS) do
-        local point, w, h = g[1], g[2], g[3]
-        local f = CreateFrame("Frame", nil, body)
-        f:SetFrameLevel(body:GetFrameLevel() + 20)
-        local sx = point:find("LEFT") and -1 or point:find("RIGHT") and 1 or 0
-        local sy = point:find("TOP") and 1 or point:find("BOTTOM") and -1 or 0
-        if w > 0 and h > 0 then
-            f:SetSize(w, h)
-            f:SetPoint("CENTER", box, point, sx * 4, sy * 4)
-        elseif w > 0 then      -- a side
-            f:SetWidth(w)
-            f:SetPoint("TOP", box, "TOP" .. point, sx * 3, -R)
-            f:SetPoint("BOTTOM", box, "BOTTOM" .. point, sx * 3, R)
-        else                   -- the bottom
-            f:SetHeight(h)
-            f:SetPoint("LEFT", box, "BOTTOMLEFT", R, sy * 3)
-            f:SetPoint("RIGHT", box, "BOTTOMRIGHT", -R, sy * 3)
-        end
-        f:EnableMouse(true)
-        f:SetScript("OnEnter", function() Cursor(true) end)
-        f:SetScript("OnLeave", function() if not sizing then Cursor(false) end end)
-        f:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then StartSize(point) end end)
-        f:SetScript("OnMouseUp", function() StopSize() Cursor(false) end)
-        f:SetScript("OnHide", function() StopSize() Cursor(false) end)
+    grip = CreateFrame("Frame", nil, body)
+    grip:SetFrameLevel(body:GetFrameLevel() + 20)
+    grip:SetSize(GRIP, GRIP)
+    grip:SetPoint("CENTER", box, "BOTTOMRIGHT", -3, 3)
+    grip:EnableMouse(true)
+    grip:SetScript("OnEnter", function() gripOver = true Cursor(true) end)
+    grip:SetScript("OnLeave", function() gripOver = false if not sizing then Cursor(false) end end)
+    grip:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then StartSize("BOTTOMRIGHT") end end)
+    grip:SetScript("OnMouseUp", function() StopSize() if not gripOver then Cursor(false) end end)
+    grip:SetScript("OnHide", function() gripOver = false StopSize() Cursor(false) end)
+    hint = CreateFrame("Frame", nil, corners)
+    hint:SetAllPoints(box)
+    hint:SetAlpha(0)
+    for _, b in ipairs(BEADS) do
+        local x, y = -(INSET + 4 + (b[1] - 1) * 5), INSET + 4 + (b[2] - 1) * 5
+        local under = Tex(hint, "OVERLAY", 5, DISC, DARK, 0.75)
+        under:SetSize(6, 6)
+        under:SetPoint("CENTER", box, "BOTTOMRIGHT", x, y)
+        local bead = Tex(hint, "OVERLAY", 6, DISC, WISE, 1)
+        bead:SetSize(3, 3)
+        bead:SetPoint("CENTER", box, "BOTTOMRIGHT", x, y)
     end
 end
 
@@ -892,6 +891,7 @@ local function Tick(_, dt)
     local breath = 0.5 + 0.5 * math.sin(clock * 2.6)
     if barsAlpha > 0.005 or linesShown then
         linesShown = barsAlpha > 0.005
+        hint:SetAlpha(barsAlpha * ((gripOver or sizing) and 1 or 0.7))
         for _, row in ipairs(lines) do
             row:SetAlpha(barsAlpha)
             row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
@@ -1000,6 +1000,7 @@ local function Build()
     Line("moving", "Moving", P.MOVING, -22)
     for _, row in ipairs(lines) do row:SetAlpha(0) end
     Grips()
+    levels.grip = grip:GetFrameLevel()
     card:SetScript("OnUpdate", Tick)
     card:SetScript("OnHide", function() StopMove() StopSize() panDrag = nil end)
     Place()

@@ -12,7 +12,7 @@ A floating map card of its own: the zone you're in, in a rounded frame with a so
 - Hover it: two thin gold lines under it.
   - **Opacity**
   - **Moving**: how much stays while you move
-- Drag the zone's name to move it, any edge or corner to size it.
+- Drag the zone's name to move it, its lower right corner to size it (gold beads there on hover).
 - Drag inside the map to pan it; it eases back to you a few seconds after. Wheel: zoom.
 - Pad: its cursor, as the mouse (point at a line, A).
 
