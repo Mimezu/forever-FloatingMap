@@ -541,7 +541,9 @@ local function Unlend(giveBack)
     local om = OM()
     if giveBack and om and om.IsLent and Call(om.IsLent) then Call(om.ReturnArt) end
     SetLevels(nil)
-    dirty.map = true          -- (our own zone art again)
+    -- (borrowed again at once if it can be: our own zone art only if not, so no flash of it)
+    Lend()
+    if not lentTop then dirty.map = true end
 end
 
 local function LentView()
@@ -845,7 +847,7 @@ local function IsMoving()
     return GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0
 end
 
-local clock, since = 0, 0
+local clock, since, lendWait = 0, 0, 0
 local linesShown = true              -- (the lines' fade and glow run only while they show)
 local function Tick(_, dt)
     clock = clock + dt
@@ -855,7 +857,11 @@ local function Tick(_, dt)
     if since > 1 then
         since = 0
         dirty.zone, dirty.rares = true, true
-        if not lentTop then Lend() end
+    end
+    lendWait = lendWait + dt
+    if not lentTop and lendWait > 0.25 then
+        lendWait = 0
+        Lend()
     end
     -- a drag inside the map pans it; a few seconds after the cursor leaves the card, it eases back to you
     if panDrag and artW and vS > 0 then
@@ -995,7 +1001,7 @@ local function Build()
     for _, row in ipairs(lines) do row:SetAlpha(0) end
     Grips()
     card:SetScript("OnUpdate", Tick)
-    card:SetScript("OnHide", function() StopMove() StopSize() Unlend(true) panDrag = nil end)
+    card:SetScript("OnHide", function() StopMove() StopSize() panDrag = nil end)
     Place()
 end
 
@@ -1005,14 +1011,23 @@ end
 function API.IsShown() return card and card:IsShown() or false end
 function API.Show()
     if not card then Build() end
-    dirty.map, dirty.quests, dirty.places, dirty.rares = true, true, true, true
+    -- (the zone checked, not drawn again: unchanged, nothing's done; OpenMap's map, kept while the card
+    -- was closed, is still there, or borrowed now, before the first frame)
+    dirty.zone, dirty.quests, dirty.places, dirty.rares = true, true, true, true
+    Refresh()
+    if lentTop then
+        local om = OM()
+        if not (om and om.IsLent and Call(om.IsLent)) then Unlend(false) end   -- (taken back meanwhile: borrowed again)
+    end
+    if not lentTop then Lend() end
     alpha = db.opacity
     body:SetAlpha(alpha)
     card:Show()
     db.shown = true
 end
+-- (OpenMap's map stays borrowed while the card is closed, hidden with it, so it opens at once; the
+-- world map opening takes it back as ever)
 function API.Hide()
-    Unlend(true)
     pan, panDrag = nil, nil
     if card then card:Hide() end
     db.shown = false

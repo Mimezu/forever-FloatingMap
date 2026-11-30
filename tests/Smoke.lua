@@ -269,6 +269,7 @@ function om.WorldSize() return 10000, 6000 end
 function om.IsLent() return om.lent end
 function om.LendArt(view, level)
     if not om.built then return nil, "not built yet" end
+    if om.mapOpen then return nil, "the world map is open" end
     om.lent = true om.view, om.level = view, level return 700
 end
 function om.LentView(u, v, k) om.u, om.v, om.k = u, v, k end
@@ -302,17 +303,35 @@ assert(FloatingMapDB.zoom < 1, "the zoom kept below the zone's own")
 FloatingMapDB.zoom = 1
 card.scripts.OnUpdate(card, 1 / 60)
 -- the world map opens: OpenMap took it back; our art comes back
-om.lent = false
+om.lent, om.mapOpen = false, true
 card.scripts.OnUpdate(card, 1 / 60)
 card.scripts.OnUpdate(card, 1 / 60)
 assert(TilesShown() == 12, "our own tiles back when OpenMap takes its map")
-for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
-assert(om.lent, "lent again once it's free")
--- closing the card hands it back
+om.mapOpen = false
+for _ = 1, 20 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(om.lent, "lent again a moment after it's free")
+-- closing the card keeps OpenMap's map (hidden with it): it opens again at once, nothing redrawn
+local lends = 0
+local lendArt = om.LendArt
+om.LendArt = function(...) lends = lends + 1 return lendArt(...) end
+local sets = 0
+local SetTexture0 = Frame.SetTexture
+-- (the zone's own art tiles drawn: their files are numbers over 1000 in this mock)
+Frame.SetTexture = function(self, t) if type(t) == "number" and t > 1000 then sets = sets + 1 end return SetTexture0(self, t) end
 FloatingMap_Toggle()
-assert(not om.lent and om.returned == 1, "the card closing hands OpenMap's map back")
+assert(om.lent and not om.returned, "the card closing keeps OpenMap's map")
 FloatingMap_Toggle()
-for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(card:IsShown() and om.lent and lends == 0 and sets == 0, "open again at once: nothing borrowed or drawn again")
+-- the world map opened meanwhile (OpenMap took its map): borrowed again as the card opens, before a frame
+FloatingMap_Toggle()
+om.lent = false
+FloatingMap_Toggle()
+assert(om.lent and lends == 1, "borrowed again as it opens")
+card.scripts.OnUpdate(card, 1 / 60)
+assert(TilesShown() == 0 and sets == 0, "no flash of the zone's own art")
+Frame.SetTexture = SetTexture0
+om.LendArt = lendArt
+for _ = 1, 3 do card.scripts.OnUpdate(card, 1 / 60) end
 
 -- a drag inside the map pans it; the card stays where it is; it eases back to you after
 local cardPoints = #card.points
