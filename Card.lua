@@ -371,6 +371,7 @@ local function GatherRares()
 end
 
 local artID                         -- the art shown (a phase can change a zone's art)
+local rectWhy                       -- (/fmap why: OpenMap's error placing the zone, if any)
 local function ArtID(id) return id and C_Map.GetMapArtID and Call(C_Map.GetMapArtID, id) or nil end
 
 local function Refresh()
@@ -386,12 +387,16 @@ local function Refresh()
         local changed = id ~= mapID
         mapID = id
         artID = ArtID(id)
-        worldRect = nil
+        worldRect, rectWhy = nil, nil
         local om = rawget(_G, "OpenMapAPI")
         if id and om and om.WorldFromMap then
-            local u0, v0 = Call(om.WorldFromMap, id, 0, 0)
-            local u1, v1 = Call(om.WorldFromMap, id, 1, 1)
-            if u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then worldRect = { u0, v0, u1, v1 } end
+            local ok0, u0, v0 = pcall(om.WorldFromMap, id, 0, 0)
+            local ok1, u1, v1 = pcall(om.WorldFromMap, id, 1, 1)
+            if not (ok0 and ok1) then
+                rectWhy = "OpenMap error: " .. tostring(ok0 and u1 or u0)
+            elseif u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then
+                worldRect = { u0, v0, u1, v1 }
+            end
         end
         lentView.s = nil
         local info = id and C_Map.GetMapInfo(id)
@@ -513,8 +518,9 @@ local function Lend()
     if lentTop then return end
     if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
     if not artW then why = "no map here" return end
-    if not worldRect then why = "this zone isn't on OpenMap's world" return end
-    local top, reason = Call(om.LendArt, view, levels.art + 1)
+    if not worldRect then why = rectWhy or "this zone isn't on OpenMap's world" return end
+    local ok, top, reason = pcall(om.LendArt, view, levels.art + 1)
+    if not ok then why = "OpenMap error: " .. tostring(top) return end
     if type(top) ~= "number" then
         why = reason == "not built yet" and "its map isn't built yet: open M once"
             or reason == "off in the Gamepad UI" and "off in gamepad mode: turn on its controller view, then open M once"

@@ -106,4 +106,19 @@ shownNow = true
 WorldMapFrame:Fire("OnShow")
 check(host == 1425 and shownNow == true, "OpenMap's own layout for the map it opened onto kept")
 
+
+-- gamepad mode: OpenMap's usual map never set up (no mod.ToWorld); zones still placed on its world
+function S.Rect(id) if id == 1424 then return 0.2, 0.3, 0.4, 0.5 end end
+mod.ToWorld = nil
+local u, v = API.WorldFromMap(1424, 0.5, 0.5)
+check(u and math.abs(u - 0.25) < 1e-9 and math.abs(v - 0.45) < 1e-9, "a zone placed without OpenMap's usual map")
+-- a step failing while lending: everything put back, and why
+WorldMapFrame.shown = false
+API.ReturnArt()
+host = 1424
+local layout = S.Layout
+S.Layout = function() error("boom") end
+local none, why = API.LendArt(view, 51)
+S.Layout = layout
+check(none == nil and why:find("boom") and not API.IsLent() and not S.rehosted, "a failed lend undone, and why")
 print(("OpenMap lending: %d checks ok"):format(n))
