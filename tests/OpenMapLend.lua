@@ -134,4 +134,17 @@ local sets = { quests = { on = true, pins = { 1 } }, flight = { on = false, pins
 function S.GetPinSet(k) return sets[k] end
 check(API.LentShows("quests") and not API.LentShows("flight") and not API.LentShows("dungeons") and not API.LentShows("nope"),
     "OpenMap's own icons: a set on, with pins")
+
+-- OpenMap's party dots off while lent (they move only with the world map open: frozen on the card), back after
+sets.group = { on = true, pins = { 1 } }
+function S.SetPinSetOn(set, on) set.on = on and true or false end
+WorldMapFrame.shown = false
+API.LendArt(view, 51)
+check(sets.group.on == false, "OpenMap's party dots off while lent (the card has its own)")
+API.ReturnArt()
+check(sets.group.on == true, "OpenMap's party dots back as it takes its map back")
+sets.group.on = false
+API.LendArt(view, 51)
+API.ReturnArt()
+check(sets.group.on == false, "party dots turned off in OpenMap: left off")
 print(("OpenMap lending: %d checks ok"):format(n))
