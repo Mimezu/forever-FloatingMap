@@ -293,6 +293,14 @@ end
 assert(TilesShown() == 0, "our own tiles put away under it")
 -- the view handed to OpenMap: the zone point at the centre on its world
 assert(om.u and math.abs(om.u - (0.2 + 0.1 * 0.5)) < 0.02 and math.abs(om.v - (0.3 + 0.1 * 0.5)) < 0.02, "centred on you on OpenMap's world")
+-- the wheel zooms out past the zone with OpenMap's map round it, down to the whole world
+local k1 = om.k
+for _ = 1, 30 do view.scripts.OnMouseWheel(view, -1) end
+card.scripts.OnUpdate(card, 1 / 60)
+assert(om.k < k1 * 0.5, "zoomed out past the zone: " .. tostring(om.k) .. " vs " .. tostring(k1))
+assert(FloatingMapDB.zoom < 1, "the zoom kept below the zone's own")
+FloatingMapDB.zoom = 1
+card.scripts.OnUpdate(card, 1 / 60)
 -- the world map opens: OpenMap took it back; our art comes back
 om.lent = false
 card.scripts.OnUpdate(card, 1 / 60)

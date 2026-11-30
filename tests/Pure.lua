@@ -91,4 +91,11 @@ eq(px2, 0.4, "a drag right moves the centre left"); eq(py2, 0.5 + 50 / 600, "a d
 local u, v, k = P.WorldView({ 0.2, 0.3, 0.4, 0.5 }, 0.5, 0.5, 1000, 0.5, 10000)
 eq(u, 0.3, "world u"); eq(v, 0.4, "world v"); eq(k, 0.5 * 1000 / (0.2 * 10000), "view px per world unit")
 
+-- zooming out with OpenMap's map: down to the whole world in the box
+local wz = P.WorldZoom(500, 300, 1000, 600, { 0.2, 0.3, 0.4, 0.5 })
+eq(wz, 0.2, "the world fits at a fifth (the zone a fifth of the world)")
+eq(P.View(500, 300, 1000, 600, 0.2, 0.5, 0.5, true), 0.1, "free: zoomed out below 1")
+eq(P.View(500, 300, 1000, 600, 0.2, 0.5, 0.5), 0.5, "the zone's own art: never below filling the box")
+eq(P.View(500, 300, 1000, 600, 12, 0.5, 0.5, true), 6, "free: in further than 4")
+
 print(("FloatingMap pure: %d checks ok"):format(n))

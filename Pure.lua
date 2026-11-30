@@ -33,7 +33,7 @@ function P.Fill(db)
     db.h = math.floor(P.Clamp(db.h, P.MIN_H, 3000) + 0.5)
     db.opacity = P.Clamp(db.opacity, P.OPACITY[1], P.OPACITY[2])
     db.moving = P.Clamp(db.moving, P.MOVING[1], P.MOVING[2])
-    db.zoom = P.Clamp(db.zoom, 1, 4)
+    db.zoom = P.Clamp(db.zoom, P.ZOOM_FREE[1], P.ZOOM_FREE[2])
     local p = db.place
     local x, y = type(p) == "table" and tonumber(p[3]), type(p) == "table" and tonumber(p[4])
     if type(p) ~= "table" or not P.POINTS[p[1]] or not P.POINTS[p[2]]
@@ -82,10 +82,12 @@ function P.BoxSize(cw, ch) return cw - 2 * P.PAD, ch - P.TOP - P.BARS - P.PAD en
 -- (cx, cy: 0..1 on the zone; nil: its middle) as far as the art's edges allow; `free`: past its
 -- edges too (OpenMap's map round it, seamless).
 -- -> scale, left, top (the art's top left in the box, top downward positive)
-P.ZOOM = { 1, 4 }
+P.ZOOM = { 1, 4 }                   -- the zone's own art: from filling the box to 4 times that
+P.ZOOM_FREE = { 0.002, 16 }         -- OpenMap's map round it: out to the world, in to the streets
 function P.View(vw, vh, W, H, zoom, cx, cy, free)
     if not (W and H and W > 0 and H > 0 and vw > 0 and vh > 0) then return 1, 0, 0 end
-    local s = math.max(vw / W, vh / H) * P.Clamp(zoom or 1, P.ZOOM[1], P.ZOOM[2])
+    local range = free and P.ZOOM_FREE or P.ZOOM
+    local s = math.max(vw / W, vh / H) * P.Clamp(zoom or 1, range[1], range[2])
     local left, top = vw / 2 - (cx or 0.5) * W * s, vh / 2 - (cy or 0.5) * H * s
     if not free then
         left = P.Clamp(left, vw - W * s, 0)
@@ -102,6 +104,15 @@ end
 -- a drag on the map: the centre moved against the cursor (dx, dy: view px since the press)
 function P.Pan(cx0, cy0, dx, dy, W, H, s)
     return cx0 - dx / (W * s), cy0 - dy / (H * s)
+end
+
+-- the least zoom with OpenMap's map: the whole world in the box (the zone's art W x H filling the
+-- box at zoom 1; rect: the zone on the world, 0..1)
+function P.WorldZoom(vw, vh, W, H, rect)
+    local base = math.max(vw / W, vh / H)
+    if not (rect and base > 0) then return P.ZOOM[1] end
+    local z = math.max(vw * (rect[3] - rect[1]) / (W * base), vh * (rect[4] - rect[2]) / (H * base))
+    return P.Clamp(z, P.ZOOM_FREE[1], 1)
 end
 
 -- OpenMap's view for ours: the world point at the box's centre and view px per world unit, from the

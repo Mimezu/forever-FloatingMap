@@ -569,10 +569,18 @@ local function Layout()
     end
     art:Show() marks:Show()
     local px, py = PlayerAt("player")
-    if pan then
-        vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, pan.x, pan.y, lentTop ~= nil)
+    -- (OpenMap's map round the zone: past its edges, out to the whole world, in to the streets)
+    local free = lentTop ~= nil
+    local zoom = db.zoom
+    if free then
+        zoom = P.Clamp(zoom, P.WorldZoom(vW, vH, artW, artH, worldRect), P.ZOOM_FREE[2])
     else
-        vS, vL, vT = P.View(vW, vH, artW, artH, db.zoom, px, py)
+        zoom = P.Clamp(zoom, P.ZOOM[1], P.ZOOM[2])
+    end
+    if pan then
+        vS, vL, vT = P.View(vW, vH, artW, artH, zoom, pan.x, pan.y, free)
+    else
+        vS, vL, vT = P.View(vW, vH, artW, artH, zoom, px, py, free)
     end
     if vS ~= art.vS then
         art.vS = vS
@@ -926,7 +934,10 @@ local function Build()
     view:SetScript("OnMouseUp", function() panDrag = nil end)
     view:SetScript("OnHide", function() panDrag = nil end)
     view:SetScript("OnMouseWheel", function(_, delta)
-        db.zoom = P.Clamp(db.zoom * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), P.ZOOM[1], P.ZOOM[2])
+        -- (the zoom shown: the wheel goes on from there, within what the map round the zone allows)
+        local lo, hi = P.ZOOM[1], P.ZOOM[2]
+        if lentTop then lo, hi = P.WorldZoom(vW, vH, artW or 1, artH or 1, worldRect), P.ZOOM_FREE[2] end
+        db.zoom = P.Clamp(P.Clamp(db.zoom, lo, hi) * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), lo, hi)
     end)
     art = CreateFrame("Frame", nil, view)
     art:SetSize(1, 1)

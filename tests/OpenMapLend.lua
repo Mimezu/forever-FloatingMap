@@ -95,7 +95,14 @@ WorldMapFrame:Fire("OnShow")
 check(not API.IsLent() and not S.rehosted, "taken back as the world map opens")
 check(host == 1424, "laid out for its map again")
 check(root.level == 300 and rootChild.level == 310 and pinRoot.level == 400 and chart.level == 290, "levels as they were")
-check(shownNow == false and playerHidden == false, "shown and its arrow as they were")
+check(shownNow == true and playerHidden == false, "the world map opening: shown left to OpenMap, its arrow as it was")
+-- the borrower closing (the world map still closed): shown as it was
+WorldMapFrame.shown = false
+S.SetShown(false)
+API.LendArt(view, 51)
+API.ReturnArt()
+check(shownNow == false and host == 1424, "the card closing: shown and laid out as before")
+WorldMapFrame.shown = true
 
 -- lent again, and the world map opening onto another map (OpenMap lays it out itself): left to it
 WorldMapFrame.shown = false
