@@ -516,7 +516,9 @@ local function Lend()
     if not worldRect then why = "this zone isn't on OpenMap's world" return end
     local top, reason = Call(om.LendArt, view, levels.art + 1)
     if type(top) ~= "number" then
-        why = reason == "not built yet" and "its map isn't built yet: open M once" or (reason or "refused")
+        why = reason == "not built yet" and "its map isn't built yet: open M once"
+            or reason == "off in the Gamepad UI" and "off in gamepad mode: turn on its controller view, then open M once"
+            or (reason or "refused")
         return
     end
     why = "lent"
