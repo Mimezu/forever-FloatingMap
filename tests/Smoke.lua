@@ -153,7 +153,7 @@ assert(blob and #blob.blobs == 1 and blob.blobs[1] == 11, "the unfinished quest'
 local placed, files, dim = 0, 0, 0
 for _, f in ipairs(frames) do
     local look = rawget(f, "look")
-    if f.kind == "Texture" and look and f.shown then
+    if f.kind == "Texture" and look and f.shown and not look.sub then   -- (quests and party: Blizzard's looks, sub-layered)
         placed = placed + 1
         if look.file then files = files + 1 end
         if look.dim then dim = dim + 1 end
@@ -164,7 +164,10 @@ assert(placed == 8, "places drawn: " .. placed)
 assert(files == 1 and dim == 1, "a file icon, one dim flight master")
 assert(QUESTLINES_ASKED == 1, "quests to pick up asked for with the zone")
 local arrow
-for _, f in ipairs(frames) do if rawget(f, "texture") == "Interface\\Minimap\\MinimapArrow" then arrow = f end end
+for _, f in ipairs(frames) do
+    local atlas = rawget(f, "calls") and f.calls.SetAtlas
+    if atlas and atlas[1] == "UI-WorldMapArrow" then arrow = f end   -- (Blizzard's map arrow)
+end
 assert(arrow and arrow.shown and rawget(arrow, "rotation") == 1.5, "you, facing")
 -- opacity, moving
 MOUSE_OVER, MOVING = false, true
@@ -309,8 +312,9 @@ assert(om.u and math.abs(om.u - (0.2 + 0.1 * 0.5)) < 0.02 and math.abs(om.v - (0
 local function QuestMarksShown()
     local n = 0
     for _, f in ipairs(frames) do
-        if f.kind == "FontString" and rawget(f, "text") == "?" and f.shown then n = n + 1 end
-        if f.kind == "Texture" and rawget(f, "w") == 7 and rawget(f, "h") == 7 and f.shown and f.parent and rawget(f.parent, "name") == nil then n = n + 1 end
+        -- (Blizzard's quest badge: sub-layer 5)
+        local look = rawget(f, "look")
+        if f.kind == "Texture" and look and look.sub == 5 and f.shown then n = n + 1 end
     end
     return n
 end
@@ -348,6 +352,17 @@ assert(TilesShown() == 12, "our own tiles back when OpenMap takes its map")
 om.mapOpen = false
 for _ = 1, 20 do card.scripts.OnUpdate(card, 1 / 60) end
 assert(om.lent, "lent again a moment after it's free")
+-- the source word: Blizzard's own map (OpenMap's handed back, never borrowed again), then OpenMap's again
+local src = card.source
+assert(rawget(src.text, "text") == "OpenMap", "the source word: OpenMap")
+src.scripts.OnClick(src)
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(not om.lent and FloatingMapDB.source == "blizzard" and rawget(src.text, "text") == "Blizzard", "Blizzard's map: OpenMap's handed back")
+assert(TilesShown() == 12, "Blizzard's map: the zone's own art")
+src.scripts.OnClick(src)
+card.scripts.OnUpdate(card, 1 / 60)
+assert(om.lent and FloatingMapDB.source == "openmap" and rawget(src.text, "text") == "OpenMap", "OpenMap's map again")
+om.returned = nil
 -- closing the card keeps OpenMap's map (hidden with it): it opens again at once, nothing redrawn
 local lends = 0
 local lendArt = om.LendArt

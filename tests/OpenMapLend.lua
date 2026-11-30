@@ -59,6 +59,7 @@ function S.SetShown(on) shownNow = on and true or false end
 function S.IsShownNow() return shownNow end
 function S.PlayerHidden() return playerHidden end
 function S.SetPlayerHidden(h) playerHidden = h and true or false end
+function S.SetPlayer(u, v, facing) S.player = u and { u, v, facing } or nil end
 function S.SetZoom(z, px) S.zoom, S.px = z, px end
 function S.SetView(u, v) S.u, S.v = u, v end
 local mod = { OwnViewOn = function() return false end, PadViewOn = function() return true end }   -- (gamepad mode: the controller view's art)
@@ -82,7 +83,7 @@ WorldMapFrame.shown = false
 local top = API.LendArt(view, 51)
 check(type(top) == "number" and API.IsLent(), "lent while it's closed, the controller view's art too")
 check(host == S.WORLD and S.rehosted, "laid out on the whole world, on the borrower's canvas")
-check(shownNow and playerHidden, "shown, OpenMap's own arrow off (the card has its own)")
+check(shownNow and not playerHidden and API.LentArrow(), "shown, your arrow OpenMap's own (kept up on the card)")
 check(chart.level < root.level and root.level < rootChild.level and rootChild.level < pinRoot.level, "levels lifted in their order")
 check(chart.level >= 52 and top == pinRoot.level, "over the borrower's level; the top returned")
 check(API.LendArt(view, 51) == top, "lent once")

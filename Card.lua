@@ -486,7 +486,25 @@ local function Look(t, p)
     end
     t:SetSize(w, h)
     t:SetAlpha(p.dim and 0.45 or 1)
-    t:SetDrawLayer("ARTWORK", p.top and 4 or 0)
+    t:SetDrawLayer("ARTWORK", p.sub or (p.top and 4 or 0))
+end
+
+-- Blizzard's own looks for your quests and party, as its map (and OpenMap's) draws them: its round quest
+-- badge with a "?" (done) or "..." (still to do) in it, and its party blips in the class's colour
+local function Pick(atlas, file, size, sub)
+    local a = Atlas(atlas)
+    return { atlas = a, file = not a and file or nil, size = size, sub = sub }
+end
+local QUEST_BADGE = Pick("UI-QuestPoi-QuestNumber", "Interface\\GossipFrame\\ActiveQuestIcon", 22, 5)
+local QUEST_TODO = Pick("Quest-In-Progress-Icon-yellow", "Interface\\GossipFrame\\IncompleteQuestIcon", 13, 6)
+local QUEST_DONE = Pick("UI-QuestPoi-QuestBangTurnIn", "Interface\\GossipFrame\\ActiveQuestIcon", 13, 6)
+local PARTY_DOT = Pick("WhiteCircle-RaidBlips", "Interface\\Minimap\\PartyRaidBlips", 12, 3)
+local function ClassRGB(unit)
+    local _, class = UnitClass and UnitClass(unit)
+    local colors = rawget(_G, "CUSTOM_CLASS_COLORS") or rawget(_G, "RAID_CLASS_COLORS")
+    local c = class and colors and colors[class]
+    if c then return c.r, c.g, c.b end
+    return MIST[1], MIST[2], MIST[3]
 end
 
 -- the kinds OpenMap's own map shows itself while it's on the card (its quests, quest starts, flight
@@ -500,6 +518,7 @@ local function ReadOMKinds()
     for _, k in ipairs(OM_KINDS) do
         omHas[k] = (lentTop and om and om.LentShows and Call(om.LentShows, k)) and true or false
     end
+    omHas.arrow = (lentTop and om and om.LentArrow and Call(om.LentArrow)) and true or false
 end
 
 local function DrawPlaces(list, n)
@@ -537,6 +556,7 @@ local why = "not tried yet"          -- (/fmap why: why OpenMap's map isn't on t
 local function Lend()
     local om = OM()
     if lentTop then return end
+    if db.source == "blizzard" then why = "Blizzard's map chosen on the card" return end
     if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
     if not artW then why = "no map here" return end
     if not worldRect then why = rectWhy or "this zone isn't on OpenMap's world" return end
@@ -627,35 +647,28 @@ local function Layout()
     -- the places, then rares, under the quests
     local n = DrawPlaces(raresHere, DrawPlaces(placesHere, 0))
     for i = n + 1, #placeMarks do placeMarks[i]:Hide() end
-    -- the quests: a gold bead where one is still to do, a gold "?" where it's done (none while OpenMap's
-    -- map on the card shows them itself)
+    -- the quests, as Blizzard's map (and OpenMap's) shows them: its round badge, its "?" where one's done,
+    -- its "..." where it's still to do (none while OpenMap's map on the card shows them itself)
     local quests = omHas.quests and NO_QUESTS or questsHere
     for i, q in ipairs(quests) do
         local m = questMarks[i]
         if not m then
-            m = { ring = Tex(marks, "ARTWORK", 1, DISC, DARK, 0.9), dot = Tex(marks, "ARTWORK", 2, DISC, WISE, 1),
-                done = marks:CreateFontString(nil, "OVERLAY") }
-            m.ring:SetSize(11, 11)
-            m.dot:SetSize(7, 7)
-            Ink(m.done, TITLE_FONT, 16, WISE)
-            m.done:SetText("?")
+            m = { badge = marks:CreateTexture(nil, "ARTWORK", nil, 1), state = marks:CreateTexture(nil, "ARTWORK", nil, 2) }
+            Look(m.badge, QUEST_BADGE)
             questMarks[i] = m
         end
+        Look(m.state, q.done and QUEST_DONE or QUEST_TODO)
         local vx, vy = At(q.x, q.y)
-        local shown
-        if q.done then
-            m.ring:Hide() m.dot:Hide()
-            shown = Mark(m.done, vx, vy)
+        if Mark(m.badge, vx, vy) then
+            Mark(m.state, vx, vy)
+            Near(vx, vy, q.name)
         else
-            m.done:Hide()
-            shown = Mark(m.ring, vx, vy)
-            Mark(m.dot, vx, vy)
+            m.state:Hide()
         end
-        if shown then Near(vx, vy, q.name) end
     end
     for i = #quests + 1, #questMarks do
         local m = questMarks[i]
-        m.ring:Hide() m.dot:Hide() m.done:Hide()
+        m.badge:Hide() m.state:Hide()
     end
     -- your party: quiet dots (none while OpenMap's map on the card shows its own)
     n = 0
@@ -667,17 +680,18 @@ local function Layout()
             n = n + 1
             local d = partyDots[n]
             if not d then
-                d = Tex(marks, "ARTWORK", 3, DISC, MIST, 1)
-                d:SetSize(7, 7)
+                d = marks:CreateTexture(nil, "ARTWORK", 3)
+                Look(d, PARTY_DOT)
                 partyDots[n] = d
             end
+            d:SetVertexColor(ClassRGB(unit))
             local vx, vy = At(x, y)
             if Mark(d, vx, vy) then Near(vx, vy, UnitName and UnitName(unit)) end
         end
     end
     for i = n + 1, #partyDots do partyDots[i]:Hide() end
-    -- you
-    if px then
+    -- you (OpenMap's own arrow instead while its map on the card shows it)
+    if px and not omHas.arrow then
         local vx, vy = At(px, py)
         Mark(arrow, vx, vy)
         if GetPlayerFacing then
@@ -917,6 +931,7 @@ local function Tick(_, dt)
     if barsAlpha > 0.005 or linesShown then
         linesShown = barsAlpha > 0.005
         hint:SetAlpha(barsAlpha * ((gripOver or sizing) and 1 or 0.7))
+        card.source:SetAlpha(barsAlpha)
         for _, row in ipairs(lines) do
             row:SetAlpha(barsAlpha)
             row.glow:SetSize(12 + 5 * breath, 12 + 5 * breath)
@@ -997,8 +1012,14 @@ local function Build()
     Ink(label, BODY_FONT, 11, PARCHMENT)
     label:Hide()
     arrow = marks:CreateTexture(nil, "OVERLAY", nil, 7)
-    arrow:SetTexture(ARROW)
-    arrow:SetSize(22, 22)
+    -- (Blizzard's map arrow, as OpenMap's; the minimap's on a client without it)
+    if Atlas("UI-WorldMapArrow") then
+        arrow:SetAtlas("UI-WorldMapArrow")
+        arrow:SetSize(28, 28)
+    else
+        arrow:SetTexture(ARROW)
+        arrow:SetSize(22, 22)
+    end
     corners = CreateFrame("Frame", nil, box)
     corners:SetAllPoints(box)
     corners:SetFrameLevel(marks:GetFrameLevel() + 5)
@@ -1025,6 +1046,28 @@ local function Build()
     handle:RegisterForDrag("LeftButton")
     handle:SetScript("OnDragStart", StartMove)
     handle:SetScript("OnDragStop", StopMove)
+    -- the map's source, a word at the name band's right while the cursor's on the card: OpenMap's map,
+    -- or Blizzard's own (the zone's or dungeon's art); a click switches
+    local src = CreateFrame("Button", nil, body)
+    src:SetFrameLevel(handle:GetFrameLevel() + 2)
+    src.text = src:CreateFontString(nil, "OVERLAY")
+    Ink(src.text, BODY_FONT, 10, MIST)
+    src.text:SetPoint("RIGHT", src, "RIGHT", 0, 0)
+    src:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -R, 6)
+    src:SetHeight(16)
+    local function Word()
+        src.text:SetText(db.source == "blizzard" and "Blizzard" or "OpenMap")
+        src:SetWidth(math.max(30, (src.text:GetStringWidth() or 40) + 4))
+    end
+    src:SetScript("OnEnter", function() src.text:SetTextColor(WISE[1], WISE[2], WISE[3]) end)
+    src:SetScript("OnLeave", function() src.text:SetTextColor(MIST[1], MIST[2], MIST[3]) end)
+    src:SetScript("OnClick", function()
+        API.SetSource(db.source == "blizzard" and "openmap" or "blizzard")
+        Word()
+    end)
+    src:SetAlpha(0)
+    Word()
+    card.source = src
     Line("opacity", "Opacity", P.OPACITY, -6)
     Line("moving", "Moving", P.MOVING, -22)
     for _, row in ipairs(lines) do row:SetAlpha(0) end
@@ -1064,6 +1107,20 @@ function API.Hide()
     db.shown = false
 end
 function API.Toggle() if API.IsShown() then API.Hide() else API.Show() end end
+
+-- the map on the card: "openmap" (OpenMap's map, when it can lend it) or "blizzard" (the zone's own art)
+function API.SetSource(source)
+    db.source = source == "blizzard" and "blizzard" or "openmap"
+    if db.source == "blizzard" then
+        Unlend(true)              -- (OpenMap's map handed back; our art drawn again)
+    elseif card then
+        Lend()
+    end
+    ReadOMKinds()
+    dirty.quests, dirty.places = true, true
+    if card and card.source then card.source.text:SetText(db.source == "blizzard" and "Blizzard" or "OpenMap") end
+end
+function API.Source() return db.source end
 
 function FloatingMap_Toggle() API.Toggle() end
 

@@ -3,7 +3,7 @@ local _, ns = ...
 local P = {}
 ns.P = P
 
-P.DEFAULTS = { shown = false, w = 520, h = 340, place = false, opacity = 1, moving = 0.6, zoom = 1 }
+P.DEFAULTS = { shown = false, w = 520, h = 340, place = false, opacity = 1, moving = 0.6, zoom = 1, source = "openmap" }
 P.MIN_W, P.MIN_H = 320, 200          -- the map's own box, smallest
 P.OPACITY = { 0.2, 1 }               -- the opacity line's ends
 P.MOVING = { 0.1, 1 }                -- the moving line's ends: a share of the opacity (never 0: an
@@ -29,6 +29,7 @@ function P.Fill(db)
     end
     db.shown = db.shown and true or false
     db.on = nil
+    if db.source ~= "blizzard" then db.source = "openmap" end   -- (the map: OpenMap's, or Blizzard's own art)
     db.w = math.floor(P.Clamp(db.w, P.MIN_W, 4000) + 0.5)
     db.h = math.floor(P.Clamp(db.h, P.MIN_H, 3000) + 0.5)
     db.opacity = P.Clamp(db.opacity, P.OPACITY[1], P.OPACITY[2])
