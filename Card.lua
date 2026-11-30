@@ -305,7 +305,7 @@ local function GatherPlaces()
             local theirs = F and ((n.faction == F.Horde and faction ~= "Horde") or (n.faction == F.Alliance and faction ~= "Alliance"))
             if not theirs then
                 local x, y = XY(n.position)
-                Add(placesHere, x, y, { atlas = Atlas(n.atlasName, n.textureKit) or Atlas("TaxiNode_Neutral"),
+                Add(placesHere, x, y, { kind = "flight", atlas = Atlas(n.atlasName, n.textureKit) or Atlas("TaxiNode_Neutral"),
                     size = 15, name = n.name, dim = n.isUndiscovered })
             end
         end
@@ -314,7 +314,7 @@ local function GatherPlaces()
     if C_EncounterJournal and CVarOn("showDungeonEntrancesOnMap") then
         for _, d in ipairs(Call(C_EncounterJournal.GetDungeonEntrancesForMap, mapID) or {}) do
             local x, y = XY(d.position)
-            Add(placesHere, x, y, { atlas = Atlas(d.atlasName) or Atlas("Dungeon"), size = 18, name = d.name })
+            Add(placesHere, x, y, { kind = "dungeons", atlas = Atlas(d.atlasName) or Atlas("Dungeon"), size = 18, name = d.name })
         end
     end
     -- points of interest
@@ -342,7 +342,7 @@ local function GatherPlaces()
         for _, q in ipairs(Call(C_QuestLine.GetAvailableQuestLines, mapID) or {}) do
             if q.x and q.y and not q.isHidden then
                 local atlas = q.isLegendary and Atlas("UI-QuestPoiLegendary-QuestBang") or Atlas("QuestNormal")
-                Add(placesHere, q.x, q.y, { atlas = atlas, file = not atlas and "Interface\\GossipFrame\\AvailableQuestIcon" or nil,
+                Add(placesHere, q.x, q.y, { kind = "questoffers", atlas = atlas, file = not atlas and "Interface\\GossipFrame\\AvailableQuestIcon" or nil,
                     size = 16, name = q.questName })
             end
         end
@@ -351,7 +351,7 @@ local function GatherPlaces()
     if C_Map.GetUserWaypointPositionForMap then
         local x, y = XY(Call(C_Map.GetUserWaypointPositionForMap, mapID))
         local tracked = C_SuperTrack and Call(C_SuperTrack.IsSuperTrackingUserWaypoint)
-        Add(placesHere, x, y, { atlas = Atlas(tracked and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked"),
+        Add(placesHere, x, y, { kind = "waypoint", atlas = Atlas(tracked and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked"),
             size = 22, name = _G.MAP_PIN or "Map pin", top = true })
     end
     -- your corpse
@@ -489,8 +489,21 @@ local function Look(t, p)
     t:SetDrawLayer("ARTWORK", p.top and 4 or 0)
 end
 
+-- the kinds OpenMap's own map shows itself while it's on the card (its quests, quest starts, flight
+-- masters, dungeons, map pin): ours left out, never two icons for one thing. Read again each second
+local omHas = {}
+local NO_QUESTS = {}
+local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint" }
+local function ReadOMKinds()
+    local om = rawget(_G, "OpenMapAPI")
+    for _, k in ipairs(OM_KINDS) do
+        omHas[k] = (lentTop and om and om.LentShows and Call(om.LentShows, k)) and true or false
+    end
+end
+
 local function DrawPlaces(list, n)
     for _, p in ipairs(list) do
+        if not (p.kind and omHas[p.kind]) then
         n = n + 1
         local t = placeMarks[n]
         if not t then
@@ -500,6 +513,7 @@ local function DrawPlaces(list, n)
         Look(t, p)
         local vx, vy = At(p.x, p.y)
         if Mark(t, vx, vy) then Near(vx, vy, p.name) end
+        end
     end
     return n
 end
@@ -534,6 +548,7 @@ local function Lend()
         return
     end
     why = "lent"
+    ReadOMKinds()
     lentTop = top
     SetLevels(top)
     HideFrom(tiles, 1) HideFrom(overlays, 1)
@@ -547,6 +562,7 @@ local function Unlend(giveBack)
     local om = OM()
     if giveBack and om and om.IsLent and Call(om.IsLent) then Call(om.ReturnArt) end
     SetLevels(nil)
+    ReadOMKinds()             -- (our own marks again)
     -- (borrowed again at once if it can be: our own zone art only if not, so no flash of it)
     Lend()
     if not lentTop then dirty.map = true end
@@ -610,8 +626,10 @@ local function Layout()
     -- the places, then rares, under the quests
     local n = DrawPlaces(raresHere, DrawPlaces(placesHere, 0))
     for i = n + 1, #placeMarks do placeMarks[i]:Hide() end
-    -- the quests: a gold bead where one is still to do, a gold "?" where it's done
-    for i, q in ipairs(questsHere) do
+    -- the quests: a gold bead where one is still to do, a gold "?" where it's done (none while OpenMap's
+    -- map on the card shows them itself)
+    local quests = omHas.quests and NO_QUESTS or questsHere
+    for i, q in ipairs(quests) do
         local m = questMarks[i]
         if not m then
             m = { ring = Tex(marks, "ARTWORK", 1, DISC, DARK, 0.9), dot = Tex(marks, "ARTWORK", 2, DISC, WISE, 1),
@@ -634,7 +652,7 @@ local function Layout()
         end
         if shown then Near(vx, vy, q.name) end
     end
-    for i = #questsHere + 1, #questMarks do
+    for i = #quests + 1, #questMarks do
         local m = questMarks[i]
         m.ring:Hide() m.dot:Hide() m.done:Hide()
     end
@@ -860,6 +878,7 @@ local function Tick(_, dt)
     if since > 1 then
         since = 0
         dirty.zone, dirty.rares = true, true
+        ReadOMKinds()
     end
     lendWait = lendWait + dt
     if not lentTop and lendWait > 0.25 then

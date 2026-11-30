@@ -128,4 +128,10 @@ S.Layout = function() error("boom") end
 local none, why = API.LendArt(view, 51)
 S.Layout = layout
 check(none == nil and why:find("boom") and not API.IsLent() and not S.rehosted, "a failed lend undone, and why")
+
+-- which of OpenMap's own icons are on its map (a set on, with pins)
+local sets = { quests = { on = true, pins = { 1 } }, flight = { on = false, pins = { 1 } }, dungeons = { on = true, pins = {} } }
+function S.GetPinSet(k) return sets[k] end
+check(API.LentShows("quests") and not API.LentShows("flight") and not API.LentShows("dungeons") and not API.LentShows("nope"),
+    "OpenMap's own icons: a set on, with pins")
 print(("OpenMap lending: %d checks ok"):format(n))

@@ -283,6 +283,8 @@ function om.LendArt(view, level)
 end
 function om.LentView(u, v, k) om.u, om.v, om.k = u, v, k end
 function om.ReturnArt() om.lent = false om.returned = (om.returned or 0) + 1 end
+om.shows = {}
+function om.LentShows(kind) return om.shows[kind] or false end
 FloatingMapDB.zoom = 1
 events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")      -- (the zone's rectangle on OpenMap's world)
 for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
@@ -303,6 +305,33 @@ end
 assert(TilesShown() == 0, "our own tiles put away under it")
 -- the view handed to OpenMap: the zone point at the centre on its world
 assert(om.u and math.abs(om.u - (0.2 + 0.1 * 0.5)) < 0.02 and math.abs(om.v - (0.3 + 0.1 * 0.5)) < 0.02, "centred on you on OpenMap's world")
+-- OpenMap's own quest and flight icons on its map: ours left out, never two for one thing
+local function QuestMarksShown()
+    local n = 0
+    for _, f in ipairs(frames) do
+        if f.kind == "FontString" and rawget(f, "text") == "?" and f.shown then n = n + 1 end
+        if f.kind == "Texture" and rawget(f, "w") == 7 and rawget(f, "h") == 7 and f.shown and f.parent and rawget(f.parent, "name") == nil then n = n + 1 end
+    end
+    return n
+end
+local function FlightsShown()
+    local n = 0
+    for _, f in ipairs(frames) do
+        local look = rawget(f, "look")
+        if f.kind == "Texture" and look and look.kind == "flight" and f.shown then n = n + 1 end
+    end
+    return n
+end
+for _ = 1, 3 do card.scripts.OnUpdate(card, 1 / 60) end
+local ownQuests, ownFlights = QuestMarksShown(), FlightsShown()
+assert(ownQuests > 0 and ownFlights > 0, "ours, while OpenMap's map has none of its own")
+om.shows.quests, om.shows.flight = true, true
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(FlightsShown() == 0, "OpenMap shows its flight masters: ours left out")
+assert(QuestMarksShown() < ownQuests, "OpenMap shows its quests: ours left out")
+om.shows.quests, om.shows.flight = false, false
+for _ = 1, 70 do card.scripts.OnUpdate(card, 1 / 60) end
+assert(FlightsShown() == ownFlights, "back when OpenMap's are gone")
 -- the wheel zooms out past the zone with OpenMap's map round it, down to the whole world
 local k1 = om.k
 for _ = 1, 30 do view.scripts.OnMouseWheel(view, -1) end
