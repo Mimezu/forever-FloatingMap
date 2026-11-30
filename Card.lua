@@ -680,7 +680,7 @@ local function Layout()
             n = n + 1
             local d = partyDots[n]
             if not d then
-                d = marks:CreateTexture(nil, "ARTWORK", 3)
+                d = marks:CreateTexture(nil, "ARTWORK", nil, 3)
                 Look(d, PARTY_DOT)
                 partyDots[n] = d
             end
