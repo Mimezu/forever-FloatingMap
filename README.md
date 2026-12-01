@@ -30,7 +30,7 @@ shown. Hover a circle: its name. One choice is kept for outdoors, one for dungeo
   it isn't on the card.
 - **DungeonMap** (in a dungeon): the live minimap, big, in the card. Wheel: its zoom. The M map
   takes it back while open.
-- **DungeonNav** (in a dungeon it has a plan of): the plan, you on it found by its locator.
+- **DungeonNav** (in a dungeon it has a plan of): the plan, its bosses, you on it found by its locator.
 
 ## Pad
 

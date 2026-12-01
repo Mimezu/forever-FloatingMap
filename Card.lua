@@ -76,7 +76,7 @@ local source = "blizzard"           -- where the map comes from now: a key of SO
 local dots = { list = {} }
 local DOTS = { size = 18, gap = 6, x = 6, y = 6, quiet = 0.55 }
 -- DungeonNav's plan of this instance (map, id), the level you're on (level; nil: all), its tiles
-local plan = { tiles = {} }
+local plan = { tiles = {}, bosses = {}, bossN = 0 }
 -- DungeonMap's minimap on the card: the frame level it was given (held), the view's size it was last
 -- fitted to, why not (/fmap why)
 local mini = { w = 0, h = 0, why = "not tried yet" }
@@ -327,6 +327,13 @@ end
 -- texture's corners, a room's own angle in its vertices, as DungeonNav lays them (its RotatedCoords
 -- and LayoutQuad)
 local OTHER_LEVEL = 0.28            -- (DungeonNav's alpha for the rooms off your level)
+-- (DungeonNav's boss pins: the portrait in a ring of the portrait mask, gold, a rare's silver; its
+-- raid-mark icons where a boss has no model)
+local BOSS = {
+    size = 22, ring = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+    gold = { 1, 0.78, 0.1 }, silver = { 0.78, 0.8, 0.9 },
+    icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", rareIcon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1",
+}
 local CORNERS = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }
 local function PlanTile(n, file, x, y, w, h, alpha, q, angle)
     local t = Take(plan.tiles, n, art, "BACKGROUND", -7)
@@ -383,6 +390,35 @@ local function DrawPlan()
         end
     end
     HideFrom(plan.tiles, n + 1)
+    -- its bosses and rares on your level (no level known: all), as DungeonNav shows them: the
+    -- creature's portrait in a gold ring, a rare's silver; placed with the marks (Layout)
+    local all = rawget(_G, "DungeonNavEncounters")
+    local list = type(all) == "table" and all[plan.id] and all[plan.id].list or {}
+    local k = 0
+    for _, boss in ipairs(list) do
+        local lv = boss.levels
+        if boss.x and boss.y and (not plan.level or not lv or #lv == 0 or P.Has(lv, plan.level)) then
+            k = k + 1
+            local m = plan.bosses[k]
+            if not m then
+                m = { ring = marks:CreateTexture(nil, "ARTWORK", nil, 4), icon = marks:CreateTexture(nil, "ARTWORK", nil, 5) }
+                m.ring:SetTexture(BOSS.ring)
+                m.ring:SetSize(BOSS.size + 4, BOSS.size + 4)
+                m.icon:SetSize(BOSS.size, BOSS.size)
+                plan.bosses[k] = m
+            end
+            m.x, m.y, m.name = boss.x / map.w, boss.y / map.h, boss.name
+            local c = boss.rare and BOSS.silver or BOSS.gold
+            m.ring:SetVertexColor(c[1], c[2], c[3])
+            if boss.display and SetPortraitTextureFromCreatureDisplayID then
+                SetPortraitTextureFromCreatureDisplayID(m.icon, boss.display)
+            else
+                m.icon:SetTexture(boss.rare and BOSS.rareIcon or BOSS.icon)
+            end
+            m.icon:SetTexCoord(0, 1, 0, 1)
+        end
+    end
+    plan.bossN = k
 end
 
 ---------------------------------------------------------------------------
@@ -890,6 +926,22 @@ local function LentView()
     Call(om.LentView, u, v, k)
 end
 
+-- the bosses on the plan, placed (none off DungeonNav's plan)
+local function DrawBosses()
+    local n = (source == "dungeonnav" and plan.map) and plan.bossN or 0
+    for i = 1, n do
+        local m = plan.bosses[i]
+        local vx, vy = At(m.x, m.y)
+        if Mark(m.ring, vx, vy) then
+            Mark(m.icon, vx, vy)
+            Near(vx, vy, m.name)
+        else
+            m.icon:Hide()
+        end
+    end
+    for i = n + 1, #plan.bosses do plan.bosses[i].ring:Hide() plan.bosses[i].icon:Hide() end
+end
+
 local function Layout()
     vW, vH = view:GetWidth() or 0, view:GetHeight() or 0
     -- (OpenMap took its map back: its world map opened)
@@ -950,6 +1002,7 @@ local function Layout()
     local own = OwnMarks()
     local n = own and DrawPlaces(raresHere, DrawPlaces(placesHere, 0)) or 0
     for i = n + 1, #placeMarks do placeMarks[i]:Hide() end
+    DrawBosses()
     -- the quests, as Blizzard's map (and OpenMap's) shows them: its round badge, its "?" where one's done,
     -- its "..." where it's still to do (none while OpenMap's map on the card shows them itself)
     local quests = (omHas.quests or not own) and NO_QUESTS or questsHere

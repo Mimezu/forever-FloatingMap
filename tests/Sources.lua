@@ -167,6 +167,15 @@ _G.DungeonNavData = { [34] = {
         { z = { -13.1, 15.2 }, box = { 234.4, 274.6, 136.3, 136.3 }, levels = { 2 }, tiles = { { 211700, 234.37, 274.57, 256, 256 } } },
     },
 } }
+-- its bosses: one on level 1 with no model, one on level 2, a rare on level 1 with a model
+_G.DungeonNavEncounters = { [34] = { list = {
+    { name = "Targorr", x = 160, y = 60, levels = { 1 } },
+    { name = "Bazil", display = 1621, x = 300, y = 330, levels = { 2 } },
+    { name = "Bruegal", rare = true, display = 2142, x = 170, y = 70, levels = { 1 } },
+    { name = "Nowhere" },
+} } }
+_G.SetPortraitTextureFromCreatureDisplayID = function(t, id) t:SetTexture("portrait:" .. id) end
+local BOSS_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 local loc = { running = false, starts = {}, stops = 0 }
 _G.DungeonNavLocator = loc
 function loc.IsRunning() return loc.running end
@@ -206,6 +215,8 @@ check(dm.lent ~= nil, "free again: borrowed back")
 -- DungeonNav's circle: the plan drawn, the locator started, you on it from its fix, your level's rooms full
 Dot("dungeonnav").scripts.OnClick(Dot("dungeonnav"))
 Tick(3)
+view.w, view.h = 700, 560                                 -- (room for the whole plan)
+Tick(2)
 check(FloatingMapAPI.Source() == "dungeonnav" and dm.lent == nil and dm.returned == 1, "DungeonNav picked: the minimap handed back")
 check(loc.running and loc.starts[1] == 34, "the locator started for the Stockade")
 check(Shown(211720) == 1 and Shown(211710) == 1 and Shown(211700) == 1, "the plan's rooms drawn")
@@ -213,10 +224,13 @@ check(Alpha(211700) == 1, "no fix yet: every level full")
 local arrow
 for _, f in ipairs(frames) do if f.calls.SetAtlas and f.calls.SetAtlas[1] == "UI-WorldMapArrow" then arrow = f end end
 check(arrow and not arrow.shown, "no fix: you not placed")
+check(Shown(BOSS_ICON) == 1 and Shown("portrait:1621") == 1 and Shown("portrait:2142") == 1,
+    "no level known: every boss with a place, a portrait where it has a model")
 loc.fix = { 153.85, 62.29, -30, 1.2, 0.1 }             -- (in the first room, level 1)
 Tick(40)
 check(arrow.shown, "a fix: you on the plan")
 check(Alpha(211720) == 1 and Alpha(211700) < 1, "level 1: its rooms full, the floor above dim")
+check(Shown(BOSS_ICON) == 1 and Shown("portrait:2142") == 1 and Shown("portrait:1621") == 0, "level 1: its bosses only")
 local quests = 0
 for _, f in ipairs(frames) do local look = rawget(f, "look") if f.kind == "Texture" and look and look.sub == 5 and f.shown then quests = quests + 1 end end
 check(quests == 0, "none of our own quest marks on the plan")
@@ -229,6 +243,7 @@ check(FloatingMapAPI.Source() == "openmap" and om.lent, "outside: OpenMap's map 
 check(not loc.running and loc.stops == 1, "the locator stopped")
 check(FloatingMapDB.sourceIn == "dungeonnav" and Row() == "blizzard openmap", "the dungeon choice kept; two circles again")
 check(Shown(211720) == 0, "the plan put away")
+check(Shown(BOSS_ICON) == 0 and Shown("portrait:2142") == 0, "its bosses too")
 instance = 34
 events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
 Tick(3)
