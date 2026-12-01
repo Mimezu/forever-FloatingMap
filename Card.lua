@@ -1416,6 +1416,34 @@ end
 
 local since, lendWait = 0, 0
 local linesShown = true              -- (the lines' fade and glow run only while they show)
+-- (trace, 2026-12-01: the minimap's arrows blinked in City of Dalaran, not in Uldaman, same code.
+-- Every 15 s while the card runs DungeonNav's locator: its pin switches, readings and losses since
+-- the last line, a fix or not, indoors or not. FloatingMapDB.locTrace, the last 300 lines.)
+local locTrace = { at = 0 }
+local function TraceLocator()
+    local loc = rawget(_G, "DungeonNavLocator")
+    if not (db and type(loc) == "table" and Call(loc.IsRunning)) then locTrace.last = nil return end
+    local ok, s = pcall(loc.Stats)
+    if not (ok and type(s) == "table") then return end
+    local last = locTrace.last
+    if last and last.start == s.start and (s.seconds or 0) - last.seconds < 15 then return end
+    local base = (last and last.start == s.start) and last or { switches = 0, readings = 0, lost = 0, seconds = 0 }
+    local secs = math.max(0.001, (s.seconds or 0) - base.seconds)
+    local x, _, _, _, age = Call(loc.Get)
+    local name, kind = GetInstanceInfo and GetInstanceInfo()
+    local line = ("%s %s (%s, plan %s) %.0fs: %d switches (%.1f/s), %d readings, %d lost; fix %s; %s; tracked %s"):format(
+        date("%H:%M:%S"), tostring(name), tostring(kind), tostring(plan.id), secs,
+        (s.switches or 0) - base.switches, ((s.switches or 0) - base.switches) / secs,
+        (s.readings or 0) - base.readings, (s.lost or 0) - base.lost,
+        x and ("%.1fs old"):format(age or 0) or "none", (IsIndoors and IsIndoors()) and "indoors" or "outdoors",
+        tostring(C_SuperTrack and C_SuperTrack.GetHighestPrioritySuperTrackingType and C_SuperTrack.GetHighestPrioritySuperTrackingType()))
+    db.locTrace = type(db.locTrace) == "table" and db.locTrace or {}
+    local t = db.locTrace
+    t[#t + 1] = line
+    while #t > 300 do table.remove(t, 1) end
+    locTrace.last = { start = s.start, switches = s.switches or 0, readings = s.readings or 0, lost = s.lost or 0, seconds = s.seconds or 0 }
+end
+
 local function Tick(_, dt)
     clock = clock + dt
     since = since + dt
@@ -1427,6 +1455,7 @@ local function Tick(_, dt)
         Resolve()
         ReadOMKinds()
         if source == "dungeonnav" then Locate(true) end     -- (DungeonNav's window closing stopped it)
+        TraceLocator()
     end
     -- (a lent map, free again: borrowed back)
     lendWait = lendWait + dt
