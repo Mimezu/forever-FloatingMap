@@ -370,4 +370,62 @@ cleared = 0
 fcm:ToggleUIFocus()
 check(not FloatingMapAPI.PadOn() and cleared == 0, "the card closed: nothing, the game's message stays")
 
+-- A dungeon the game has no map of but has Blizzard's art of (Razorfen Downs): the Blizzard circle
+-- draws its floors, on the floor of the sub-zone you're in; OpenMap's circle its own dungeon map (a
+-- drawn one here), nothing lent; the title the dungeon's name
+local function Floor(base) local t = {} for k = 1, 12 do t[k] = base + k end return t end
+ns.DungeonArt = { [129] = { { tiles = Floor(5000), name = "Upper Halls" }, { tiles = Floor(5100), name = "The Bone Pile" } } }
+_G.OpenMap = { MapDungeonDrawn = { [129] = { { tiles = Floor(6000), credit = "Someone" } } } }
+local sub = "The Bone Pile"
+_G.GetSubZoneText = function() return sub end
+_G.GetMinimapZoneText = function() return "" end
+_G.GetInstanceInfo = function()
+    if instance == 129 then return "Razorfen Downs", "party", 1, "Normal", 5, 0, false, 129 end
+    return "Stormwind Stockade", instance and "party" or "none", 1, "Normal", 5, 0, false, instance
+end
+local function Tile(file)
+    for _, f in ipairs(frames) do if f.kind == "Texture" and rawget(f, "texture") == file and f.shown then return f end end
+end
+FloatingMap_Toggle()
+om.lent = nil
+instance, zone = 129, nil
+FloatingMapDB.sourceIn = "blizzard"
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+Tick(70)
+check(Row() == "blizzard openmap dungeonmap", "Razorfen Downs: Blizzard and OpenMap circles back: " .. Row())
+check(FloatingMapAPI.Source() == "blizzard", "Blizzard's map, as chosen")
+check(Shown(5101) == 1 and Shown(5001) == 0, "its art, on the floor of the sub-zone you're in")
+local t4, t12 = Tile(5104), Tile(5112)
+check(t4 and t4.calls.SetTexCoord[2] == 234 / 256 and t4.calls.SetTexCoord[4] == 1, "the right column's tiles cut to the picture")
+check(t12 and t12.calls.SetTexCoord[4] == 156 / 256, "the bottom row's too")
+check(card.title.text == "Razorfen Downs", "the title: the dungeon's name")
+-- the circle on the card again: its next floor; kept while the sub-zone stays
+Dot("blizzard").scripts.OnClick(Dot("blizzard"))
+Tick(70)
+check(FloatingMapAPI.Source() == "blizzard" and Shown(5001) == 1 and Shown(5101) == 0, "a click on it again: the next floor")
+events.scripts.OnEvent(events, "ZONE_CHANGED_INDOORS")
+Tick(70)
+check(Shown(5001) == 1, "the same sub-zone: the floor picked stays")
+sub = "Upper Halls"
+events.scripts.OnEvent(events, "ZONE_CHANGED_INDOORS") Tick(70)
+sub = "The Bone Pile"
+events.scripts.OnEvent(events, "ZONE_CHANGED_INDOORS") Tick(70)
+check(Shown(5101) == 1 and Shown(5001) == 0, "into another floor's sub-zone: its floor")
+-- OpenMap's circle: its drawn map of the dungeon, OpenMap's world map not lent
+Dot("openmap").scripts.OnClick(Dot("openmap"))
+Tick(70)
+check(FloatingMapAPI.Source() == "openmap" and Shown(6001) == 1 and Shown(5101) == 0, "OpenMap: its dungeon map")
+check(not om.lent, "nothing of OpenMap's lent in here")
+check(card.title.text == "Razorfen Downs", "the title still the dungeon's")
+-- out again: the zone's art, its tiles whole, its name
+instance, zone = nil, 1424
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+Tick(70)
+check(Shown(6001) == 0 and Shown(5101) == 0, "outside: the dungeon's map put away")
+check(card.title.text == "Hillsbrad Foothills", "the zone's name again")
+FloatingMapAPI.SetSource("blizzard")
+Tick(70)
+local z4 = Tile(1004)
+check(z4 and z4.calls.SetTexCoord[2] == 1 and z4.calls.SetTexCoord[4] == 1, "the zone's tiles whole again")
+
 io.write(("FloatingMap sources: %d checks ok\n"):format(n))

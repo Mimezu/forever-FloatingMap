@@ -77,6 +77,9 @@ local dots = { list = {} }
 local DOTS = { size = 18, gap = 6, x = 6, y = 6, quiet = 0.55 }
 -- DungeonNav's plan of this instance (map, id), the level you're on (level; nil: all), its tiles
 local plan = { tiles = {}, bosses = {}, bossN = 0 }
+-- A dungeon's own map, floor by floor: Blizzard's art (DungeonArt.lua) or OpenMap's dungeon maps. The
+-- floors shown (list), the one on the card (i), the sub-zone last seen (sub)
+local floors = { i = 1 }
 -- DungeonMap's minimap on the card: the frame level it was given (held), the view's size it was last
 -- fitted to, why not (/fmap why)
 local mini = { w = 0, h = 0, why = "not tried yet" }
@@ -236,15 +239,45 @@ local function OnOMWorld(id)
     if u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then return u0, v0, u1, v1 end
     return nil
 end
--- a map can draw here: Blizzard's and OpenMap's need a zone map of where you are (a dungeon may
--- have none: the game's own M map shows the world there); DungeonMap and DungeonNav, an instance
+-- inside, the game's own map of the instance (a C_Map map with art): most dungeons have none
+function floors.Game() return HasArt(C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) ~= nil end
+-- A dungeon's floors from a source, inside one (nil: none of this one). Blizzard's: its art, which
+-- the game has the files of but no map entry for (DungeonArt.lua). OpenMap's: its dungeon maps in its
+-- own order (the ones built from the minimap first if its option says so; Blizzard's; one drawn for
+-- Forever's own dungeons; built from the minimap), read from its data
+function floors.Of(key)
+    if not Inside() then return nil end
+    local id = GetInstanceInfo and select(8, GetInstanceInfo())
+    if not id then return nil end
+    local list
+    if key == "blizzard" then
+        list = ns.DungeonArt and ns.DungeonArt[id]
+    elseif key == "openmap" then
+        local om = rawget(_G, "OpenMap")
+        if type(om) ~= "table" then return nil end
+        local mini, drawn, art = om.MapDungeonMinimap, om.MapDungeonDrawn, om.MapDungeonMaps
+        local m = type(mini) == "table" and mini[id] or nil
+        local mod = type(om.GetModule) == "function" and Call(om.GetModule, om, "worldmap", true)
+        if m and type(mod) == "table" and type(mod.db) == "table" and mod.db.dungeonMinimap then
+            list = m
+        else
+            list = (type(art) == "table" and art[id]) or (type(drawn) == "table" and drawn[id]) or m
+        end
+    end
+    return type(list) == "table" and #list > 0 and list or nil
+end
+
+-- a map can draw here: Blizzard's, a zone map of where you are, or inside, the instance's own map or
+-- its art; OpenMap's, its map round the zone, or inside, its dungeon maps; DungeonMap and DungeonNav,
+-- an instance
 local function Available(key)
     if key == "blizzard" then
-        -- (inside, a map of the instance itself: not the continent above it, with no you on it)
-        if Inside() then return HasArt(C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) ~= nil end
+        -- (inside: the instance's map, not the continent above it, with no you on it)
+        if Inside() then return floors.Game() or floors.Of("blizzard") ~= nil end
         return PlayerMap() ~= nil
     end
     if key == "openmap" then
+        if floors.Of("openmap") then return true end
         local om = OM()
         return (om and om.LendArt and OnOMWorld(PlayerMap())) and true or false
     end
@@ -426,9 +459,89 @@ end
 ---------------------------------------------------------------------------
 local Resolve                       -- (below: the source wanted now, applied if it changed)
 
+-- The floors the card shows now: Blizzard's art where the game has no map of the instance, or
+-- OpenMap's dungeon maps (nil: a map of the game's or OpenMap's world map instead)
+function floors.Want()
+    if source == "blizzard" then return not floors.Game() and floors.Of("blizzard") or nil end
+    if source == "openmap" then return floors.Of("openmap") end
+    return nil
+end
+-- the floor that names the sub-zone you're in (its sub-zones, its name or its wing), or nil
+function floors.Key(s)
+    if type(s) ~= "string" or (issecretvalue and issecretvalue(s)) or s == "" then return nil end
+    return (s:lower():gsub("^the ", ""))
+end
+function floors.Here(list)
+    local a, b = floors.Key(Call(GetSubZoneText)), floors.Key(Call(GetMinimapZoneText))
+    if not (a or b) then return nil end
+    local function Is(s) local k = floors.Key(s) return k ~= nil and (k == a or k == b) end
+    for i, f in ipairs(list) do
+        for _, s in ipairs(f.subzones or {}) do if Is(s) then return i end end
+        if Is(f.name) or Is(f.wing) then return i end
+    end
+    return nil
+end
+-- The floors for now: another dungeon or source starts on the floor of the sub-zone you're in (else
+-- the first); a new sub-zone moves to its floor if one names it; else the floor stays (a pick kept).
+-- -> true when what's shown changed
+function floors.Update()
+    local list = floors.Want()
+    local sub = Call(GetSubZoneText)
+    if type(sub) ~= "string" or (issecretvalue and issecretvalue(sub)) then sub = nil end
+    local changed = list ~= floors.list
+    floors.list = list
+    if not list then floors.sub = sub return changed end
+    if changed then
+        floors.i, floors.sub = floors.Here(list) or 1, sub
+    elseif sub ~= floors.sub then
+        floors.sub = sub
+        local here = floors.Here(list)
+        if here and here ~= floors.i then floors.i, changed = here, true end
+    end
+    if floors.i > #list then floors.i, changed = 1, true end
+    return changed
+end
+-- the next floor (dir 1 / -1), round; false with one floor or none
+function floors.Step(dir)
+    local n = floors.list and #floors.list or 0
+    if n < 2 then return false end
+    floors.i = (floors.i - 1 + (dir or 1)) % n + 1
+    dirty.map = true
+    return true
+end
+-- "Dining Hall 2 / 7"; nil with one floor
+function floors.Name()
+    local n = floors.list and #floors.list or 0
+    if n < 2 then return nil end
+    local f = floors.list[floors.i]
+    local name = f and (f.name or f.wing)
+    return (name and name .. "  " or "") .. floors.i .. " / " .. n
+end
+-- a floor's picture: 4 x 3 tiles of 256, the picture 1002 x 668 of their 1024 x 768
+floors.PIC = { w = 1002, h = 668, tile = 256 }
+function floors.Draw(f)
+    local PIC_W, PIC_H, PIC_TILE = floors.PIC.w, floors.PIC.h, floors.PIC.tile
+    artW, artH = PIC_W, PIC_H
+    art:SetSize(artW, artH)
+    HideFrom(overlays, 1)
+    for k = 1, 12 do
+        local col, row = (k - 1) % 4, math.floor((k - 1) / 4)
+        local tw, th = math.min(PIC_TILE, PIC_W - col * PIC_TILE), math.min(PIC_TILE, PIC_H - row * PIC_TILE)
+        local t = Take(tiles, k, art, "BACKGROUND", -7)
+        t:SetTexture(f.tiles[k], nil, nil, "TRILINEAR")
+        t:SetSize(tw, th)
+        t:SetTexCoord(0, tw / PIC_TILE, 0, th / PIC_TILE)
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", art, "TOPLEFT", (col) * PIC_TILE, -row * PIC_TILE)
+    end
+    HideFrom(tiles, 13)
+end
+
 local function DrawArt()
     HideFrom(plan.tiles, 1)
     if source == "dungeonnav" and plan.map then DrawPlan() return end
+    local f = floors.list and floors.list[floors.i]
+    if f and type(f.tiles) == "table" then floors.Draw(f) return end
     if source == "dungeonmap" then
         -- (the minimap, a frame of its own in the view: no art of ours under it)
         artW, artH = nil, nil
@@ -454,6 +567,7 @@ local function DrawArt()
             local t = Take(tiles, n, art, "BACKGROUND", -7)
             t:SetTexture(files[(row - 1) * cols + col], nil, nil, "TRILINEAR")
             t:SetSize(tw, th)
+            t:SetTexCoord(0, 1, 0, 1)
             t:ClearAllPoints()
             t:SetPoint("TOPLEFT", art, "TOPLEFT", (col - 1) * tw, -(row - 1) * th)
         end
@@ -643,7 +757,7 @@ local function Refresh()
     if dirty.zone then
         dirty.zone = false
         local id = PlayerMap()
-        if id ~= mapID or ArtID(id) ~= artID then dirty.map = true end
+        if id ~= mapID or ArtID(id) ~= artID or floors.Update() then dirty.map = true end
     end
     if dirty.map then
         dirty.map = false
@@ -655,8 +769,11 @@ local function Refresh()
         u0, v0, u1, v1, rectWhy = OnOMWorld(id)
         worldRect = u0 and { u0, v0, u1, v1 } or nil
         lentView.s = nil
+        floors.Update()
+        -- (inside, the dungeon's name, whatever map is on the card)
         local info = id and C_Map.GetMapInfo(id)
-        card.title:SetText(info and info.name or "")
+        local name = Inside() and GetInstanceInfo and (GetInstanceInfo()) or info and info.name
+        card.title:SetText(type(name) == "string" and name or "")
         DrawArt()
         if blob then blob:SetSize(artW or 1, artH or 1) end
         if changed then
@@ -722,7 +839,10 @@ end
 -- ring), under the row
 local function PlaceLabel()
     local b = dots.over or dots.tip
-    if b and b:IsShown() and b.name then bestName, bestX, bestY = b.name, b.cx, DOTS.y + DOTS.size + 26 end
+    if b and b:IsShown() and b.name then
+        local floor = b.key == source and floors.Name()
+        bestName, bestX, bestY = floor and b.name .. "  9483  " .. floor or b.name, b.cx, DOTS.y + DOTS.size + 26
+    end
     if bestName then
         if label.text ~= bestName then label.text = bestName label:SetText(bestName) end
         label:ClearAllPoints()
@@ -773,10 +893,12 @@ local function Pick(atlas, file, size, sub)
     local a = Atlas(atlas)
     return { atlas = a, file = not a and file or nil, size = size, sub = sub }
 end
-local QUEST_BADGE = Pick("UI-QuestPoi-QuestNumber", "Interface\\GossipFrame\\ActiveQuestIcon", 22, 5)
-local QUEST_TODO = Pick("Quest-In-Progress-Icon-yellow", "Interface\\GossipFrame\\IncompleteQuestIcon", 13, 6)
-local QUEST_DONE = Pick("UI-QuestPoi-QuestBangTurnIn", "Interface\\GossipFrame\\ActiveQuestIcon", 13, 6)
-local PARTY_DOT = Pick("WhiteCircle-RaidBlips", "Interface\\Minimap\\PartyRaidBlips", 12, 3)
+local LOOKS = {
+    badge = Pick("UI-QuestPoi-QuestNumber", "Interface\\GossipFrame\\ActiveQuestIcon", 22, 5),
+    todo = Pick("Quest-In-Progress-Icon-yellow", "Interface\\GossipFrame\\IncompleteQuestIcon", 13, 6),
+    done = Pick("UI-QuestPoi-QuestBangTurnIn", "Interface\\GossipFrame\\ActiveQuestIcon", 13, 6),
+    party = Pick("WhiteCircle-RaidBlips", "Interface\\Minimap\\PartyRaidBlips", 12, 3),
+}
 local function ClassRGB(unit)
     local _, class = UnitClass and UnitClass(unit)
     local colors = rawget(_G, "CUSTOM_CLASS_COLORS") or rawget(_G, "RAID_CLASS_COLORS")
@@ -833,6 +955,7 @@ local function Lend()
     local om = OM()
     if lentTop then return end
     if source ~= "openmap" then why = SOURCES[source].name .. " chosen on the card" return end
+    if floors.Of("openmap") then why = "its dungeon map on the card" return end
     if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
     if not artW then why = "no map here" return end
     if not worldRect then why = rectWhy or "this zone isn't on OpenMap's world" return end
@@ -1010,10 +1133,10 @@ local function Layout()
         local m = questMarks[i]
         if not m then
             m = { badge = marks:CreateTexture(nil, "ARTWORK", nil, 1), state = marks:CreateTexture(nil, "ARTWORK", nil, 2) }
-            Look(m.badge, QUEST_BADGE)
+            Look(m.badge, LOOKS.badge)
             questMarks[i] = m
         end
-        Look(m.state, q.done and QUEST_DONE or QUEST_TODO)
+        Look(m.state, q.done and LOOKS.done or LOOKS.todo)
         local vx, vy = At(q.x, q.y)
         if Mark(m.badge, vx, vy) then
             Mark(m.state, vx, vy)
@@ -1037,7 +1160,7 @@ local function Layout()
             local d = partyDots[n]
             if not d then
                 d = marks:CreateTexture(nil, "ARTWORK", nil, 3)
-                Look(d, PARTY_DOT)
+                Look(d, LOOKS.party)
                 partyDots[n] = d
             end
             d:SetVertexColor(ClassRGB(unit))
@@ -1257,7 +1380,11 @@ function dots.Circle(i)
     b:SetScript("OnEnter", function(self) dots.over = self end)
     b:SetScript("OnLeave", function(self) if dots.over == self then dots.over = nil end end)
     b:SetScript("OnHide", function(self) if dots.over == self then dots.over = nil end end)
-    b:SetScript("OnClick", function(self) API.SetSource(self.key) end)
+    -- (the one on the card again: its next floor)
+    b:SetScript("OnClick", function(self)
+        if self.key == source and floors.Step(1) then return end
+        API.SetSource(self.key)
+    end)
     b.padTip = function(self, shown) dots.tip = shown and self or nil end     -- (the ring on it: its name)
     dots.list[i] = b
     return b
