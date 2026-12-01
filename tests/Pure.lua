@@ -52,6 +52,13 @@ local keys = P.Shown(avail)
 eq(P.Next(keys, "blizzard", 1), "openmap", "next"); eq(P.Next(keys, "dungeonnav", 1), "blizzard", "round")
 eq(P.Next(keys, "blizzard", -1), "dungeonnav", "back round"); eq(P.Next(keys, "dungeonmap", 1), "blizzard", "not in the row: the first")
 eq(P.Next({}, "blizzard", 1), nil, "no circles: nothing")
+-- a dungeon Blizzard and OpenMap have no map of (Razorfen Downs): the first that can draw, its circles only
+can.blizzard, can.openmap, can.dungeonmap, can.dungeonnav = false, false, false, true
+eq(P.Source({ source = "openmap", sourceIn = "blizzard" }, true, avail), "dungeonnav", "no Blizzard map here: DungeonNav's")
+eq(#P.Shown(avail), 0, "one map only: no circles")
+can.dungeonmap = true
+eq(table.concat(P.Shown(avail), " "), "dungeonmap dungeonnav", "no Blizzard circle without its map")
+eq(P.Source({ source = "openmap", sourceIn = "blizzard" }, true, avail), "dungeonmap", "the first that can, in order")
 
 -- the alpha wanted
 eq(P.Target(0.8, 0.5, false, false), 0.8, "still")

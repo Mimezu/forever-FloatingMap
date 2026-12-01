@@ -234,6 +234,32 @@ events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
 Tick(3)
 check(FloatingMapAPI.Source() == "dungeonnav" and loc.running, "back in: DungeonNav again, as chosen")
 
+-- a dungeon the game has no map of (Razorfen Downs: its M map shows the world): no Blizzard or OpenMap
+-- circle, the arrow turned by the locator's heading (no facing from the game in there)
+zone = nil
+_G.GetPlayerFacing = function() return nil end
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+Tick(3)
+check(Row() == "dungeonmap dungeonnav", "no map of the game's here: no Blizzard or OpenMap circle: " .. Row())
+check(FloatingMapAPI.Source() == "dungeonnav", "DungeonNav kept")
+loc.fix = { 153.85, 62.29, -30, 0.7, 0.1 }
+Tick(40)
+check(arrow.shown and arrow.rotation == 0.7, "the arrow turned by the locator's heading")
+FloatingMapDB.sourceIn = "blizzard"
+Tick(70)
+check(FloatingMapAPI.Source() == "dungeonmap", "Blizzard chosen, but no map of it here: the first that can draw")
+_G.DungeonMapAPI = nil
+Tick(70)
+check(Row() == "" and FloatingMapAPI.Source() == "dungeonnav", "DungeonNav alone: no circles, its plan")
+check(FloatingMapDB.sourceIn == "blizzard", "the choice itself kept")
+_G.DungeonMapAPI = dm
+FloatingMapDB.sourceIn = "dungeonnav"
+zone = 1424
+_G.GetPlayerFacing = function() return 1.5 end
+events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
+Tick(70)
+check(FloatingMapAPI.Source() == "dungeonnav" and Row() == "blizzard openmap dungeonmap dungeonnav", "the Stockade again")
+
 -- /fmap next steps the circles round
 SlashCmdList.FLOATINGMAP("next")
 Tick(2)

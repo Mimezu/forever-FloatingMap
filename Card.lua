@@ -171,6 +171,25 @@ local function Call(f, ...)
 end
 local function Fighting() return InCombatLockdown and InCombatLockdown() or false end
 
+local function HasArt(id)
+    local layers = id and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(id)
+    local l = layers and layers[1]
+    if not (l and (l.layerWidth or 0) > 0 and (l.layerHeight or 0) > 0 and (l.tileWidth or 0) > 0
+        and (l.tileHeight or 0) > 0) then return nil end
+    return l
+end
+
+-- the player's zone, or the nearest map up from it with art
+local function PlayerMap()
+    local id = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    for _ = 1, 6 do
+        if not id or HasArt(id) then return id end
+        local info = C_Map.GetMapInfo(id)
+        id = info and info.parentMapID ~= 0 and info.parentMapID or nil
+    end
+    return nil
+end
+
 ---------------------------------------------------------------------------
 -- Where the map comes from. Blizzard: the zone's own art, drawn here from the game's map data.
 -- OpenMap: its map, lent to the card (its local lending hook). In a dungeon or raid: DungeonMap's
@@ -207,9 +226,28 @@ local function Plan()
     if not (map and not map.stub and type(map.w2p) == "table" and type(map.groups) == "table") then return nil end
     return map, id
 end
+-- where the zone sits on OpenMap's world: u0, v0, u1, v1 (nil: not on it; then why, on an error)
+local function OnOMWorld(id)
+    local om = OM()
+    if not (id and om and om.WorldFromMap) then return nil end
+    local ok0, u0, v0 = pcall(om.WorldFromMap, id, 0, 0)
+    local ok1, u1, v1 = pcall(om.WorldFromMap, id, 1, 1)
+    if not (ok0 and ok1) then return nil, nil, nil, nil, "OpenMap error: " .. tostring(ok0 and u1 or u0) end
+    if u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then return u0, v0, u1, v1 end
+    return nil
+end
+-- a map can draw here: Blizzard's and OpenMap's need a zone map of where you are (a dungeon may
+-- have none: the game's own M map shows the world there); DungeonMap and DungeonNav, an instance
 local function Available(key)
-    if key == "blizzard" then return true end
-    if key == "openmap" then local om = OM() return (om and om.LendArt) and true or false end
+    if key == "blizzard" then
+        -- (inside, a map of the instance itself: not the continent above it, with no you on it)
+        if Inside() then return HasArt(C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")) ~= nil end
+        return PlayerMap() ~= nil
+    end
+    if key == "openmap" then
+        local om = OM()
+        return (om and om.LendArt and OnOMWorld(PlayerMap())) and true or false
+    end
     if not Inside() then return false end
     if key == "dungeonmap" then return DM() ~= nil end
     if key == "dungeonnav" then return rawget(_G, "DungeonNavLocator") ~= nil and Plan() ~= nil end
@@ -258,11 +296,14 @@ local FIX_AGE = 2
 local function PlanPos()
     local map = plan.map
     if not map then return nil end
+    -- (your heading from the locator too: the game gives no facing in a dungeon; as DungeonNav's own
+    -- arrow, GetPlayerFacing() or the heading)
+    local loc = rawget(_G, "DungeonNavLocator")
+    local lx, ly, lz, heading, age = Call(loc and loc.Get)
+    plan.heading = heading
     local x, y, z = UnitPosition and UnitPosition("player")
     if not x then
-        local loc = rawget(_G, "DungeonNavLocator")
-        local heading, age
-        x, y, z, heading, age = Call(loc and loc.Get)
+        x, y, z = lx, ly, lz
         if not (x and y and z and age and age <= FIX_AGE) then return nil end
     end
     local t = map.w2p
@@ -347,25 +388,6 @@ end
 ---------------------------------------------------------------------------
 -- The map: which zone, its art, the parts explored, the quests
 ---------------------------------------------------------------------------
-local function HasArt(id)
-    local layers = id and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(id)
-    local l = layers and layers[1]
-    if not (l and (l.layerWidth or 0) > 0 and (l.layerHeight or 0) > 0 and (l.tileWidth or 0) > 0
-        and (l.tileHeight or 0) > 0) then return nil end
-    return l
-end
-
--- the player's zone, or the nearest map up from it with art
-local function PlayerMap()
-    local id = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    for _ = 1, 6 do
-        if not id or HasArt(id) then return id end
-        local info = C_Map.GetMapInfo(id)
-        id = info and info.parentMapID ~= 0 and info.parentMapID or nil
-    end
-    return nil
-end
-
 local Resolve                       -- (below: the source wanted now, applied if it changed)
 
 local function DrawArt()
@@ -593,17 +615,9 @@ local function Refresh()
         local changed = id ~= mapID
         mapID = id
         artID = ArtID(id)
-        worldRect, rectWhy = nil, nil
-        local om = rawget(_G, "OpenMapAPI")
-        if id and om and om.WorldFromMap then
-            local ok0, u0, v0 = pcall(om.WorldFromMap, id, 0, 0)
-            local ok1, u1, v1 = pcall(om.WorldFromMap, id, 1, 1)
-            if not (ok0 and ok1) then
-                rectWhy = "OpenMap error: " .. tostring(ok0 and u1 or u0)
-            elseif u0 and v0 and u1 and v1 and u1 > u0 and v1 > v0 then
-                worldRect = { u0, v0, u1, v1 }
-            end
-        end
+        local u0, v0, u1, v1
+        u0, v0, u1, v1, rectWhy = OnOMWorld(id)
+        worldRect = u0 and { u0, v0, u1, v1 } or nil
         lentView.s = nil
         local info = id and C_Map.GetMapInfo(id)
         card.title:SetText(info and info.name or "")
@@ -983,10 +997,9 @@ local function Layout()
     if px and not omHas.arrow then
         local vx, vy = At(px, py)
         Mark(arrow, vx, vy)
-        if GetPlayerFacing then
-            local facing = GetPlayerFacing()
-            if facing then arrow:SetRotation(facing) end
-        end
+        local facing = GetPlayerFacing and GetPlayerFacing()
+        if not facing and source == "dungeonnav" then facing = plan.heading end
+        if facing then arrow:SetRotation(facing) end
     else
         arrow:Hide()
     end

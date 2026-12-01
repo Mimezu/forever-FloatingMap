@@ -37,15 +37,18 @@ function P.Source(db, inside, avail)
     local want = inside and db.sourceIn or db.source
     if avail(want) then return want end
     if inside and avail(db.source) then return db.source end
+    for _, key in ipairs(P.SOURCES) do
+        if avail(key) then return key end
+    end
     return "blizzard"
 end
 
--- The circles to show: Blizzard first, then each map addon that can draw here, in P.SOURCES' order;
--- none at all when no addon can (Blizzard's map needs no picking then)
+-- The circles to show: each map that can draw here (Blizzard's too: a dungeon may have none), in
+-- P.SOURCES' order; none at all with one or none to pick from
 function P.Shown(avail)
     local keys = {}
     for _, key in ipairs(P.SOURCES) do
-        if key == "blizzard" or avail(key) then keys[#keys + 1] = key end
+        if avail(key) then keys[#keys + 1] = key end
     end
     if #keys < 2 then return {} end
     return keys
