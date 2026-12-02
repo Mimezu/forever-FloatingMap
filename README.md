@@ -40,8 +40,8 @@ the title is the dungeon's name; click the gold circle again for the next floor.
 - **Pad**: R3 on the reticle, the same.
 - Outdoors: the quickest way, by roads, your flight paths, boats, zeppelins, the Darnassus portal
   and the Deeprun Tram, with the game's arrow. Planned again if you leave it, kept after a /reload.
-- In a dungeon, on **DungeonNav**'s plan: through its corridors, learned as you walk them (the
-  plan's rooms till then).
+- In a dungeon, on **DungeonNav**'s plan: through its corridors, read from the game's own room
+  pictures (`tools/dungeon_floors.py`), and what you walk learned on top.
 - Hover the destination: its name and the time or yards left. On the card only.
 - Route engine adapted from OpenMap On Gamepad (nolwe) and Shortest Path Forever (cjber), so
   Floating Map is GPL-3.0-or-later (`LICENSE`); flight data from OpenMap (MIT).

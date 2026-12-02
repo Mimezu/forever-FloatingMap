@@ -1318,16 +1318,10 @@ function route.At(vx, vy)
     local goal
     local ctx
     if space == "plan" then
-        -- (its floor: the one shown, if a room of it is there; else a room's there; else the one shown)
-        local shown, f = plan.level or 1, nil
+        -- (its floor: the one shown, if its floor is drawn there; else one drawn there; else the one shown)
+        local shown = plan.level or 1
         local C = ns.Corridors
-        local rooms = C and C.Rooms(plan.map)
-        if rooms then
-            local size = C.CELL * C.Scale(plan.map)
-            local gx, gy = math.floor(u * plan.map.w / size), math.floor(v * plan.map.h / size)
-            if rooms.cells[C.Key(shown, gx, gy)] then f = shown end
-            for k = 1, #(plan.map.levels or {}) do if not f and rooms.cells[C.Key(k, gx, gy)] then f = k end end
-        end
+        local f = C and C.FloorAt(plan.map, plan.id, u * plan.map.w, v * plan.map.h, shown)
         goal = { space = "plan", id = plan.id, x = u, y = v, f = f or shown, name = name }
         local hu, hv, hf = route.Here()
         if not hu then return end                      -- (you aren't found on the plan yet)

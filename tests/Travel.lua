@@ -161,4 +161,54 @@ local cells = 0
 for _ in pairs(db2.corridors[9].cells) do cells = cells + 1 end
 check(cells == 2, "two fixes far apart: not joined")
 
+-- The floor drawn in the game's pictures (Data/DungeonFloors.lua), on DungeonNav's own plans: a way that
+-- stays on it, before anything's learned
+assert(loadfile("../DungeonNav/Data.lua"))()
+assert(loadfile("Travel/Data/DungeonFloors.lua"))("FloatingMap", ns)
+local function OnFloor(m, id, way)
+    -- (every 1.5 yd along the way, on drawn floor or a cell next to it)
+    local g = C.Grid(m, id)
+    local bad, total = 0, 0
+    for i = 2, #way do
+        local a, b = way[i - 1], way[i]
+        local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+        local steps = math.max(1, math.ceil(len / (1.5 * C.Scale(m))))
+        for s = 0, steps do
+            local x, y = a[1] + (b[1] - a[1]) * s / steps, a[2] + (b[2] - a[2]) * s / steps
+            local gx, gy = C.Cell(m, id, x, y)
+            local near = false
+            for dx = -1, 1 do for dy = -1, 1 do
+                if g.drawn[C.Key(a[3], gx + dx, gy + dy)] then near = true end
+            end end
+            total = total + 1
+            if not near then bad = bad + 1 end
+        end
+    end
+    return bad, total
+end
+local stockade = DungeonNavData[34]
+check(C.Grid(stockade, 34).has, "the Stockade: its floor drawn")
+check(C.FloorAt(stockade, 34, 300, 130, 1) == 1 and C.FloorAt(stockade, 34, 600, 450) == nil, "on its floor, off it")
+local clock = os.clock()
+local way = C.Find(stockade, 34, { x = 88, y = 88, f = 1 }, { x = 515, y = 183, f = 1 }, {})
+local secs = os.clock() - clock
+check(way and #way >= 3, "west room to east room: a way, " .. (way and #way or 0) .. " corners, " .. math.floor(secs * 1000) .. " ms")
+local bad, total = OnFloor(stockade, 34, way)
+check(bad == 0, "on the drawn floor all the way: " .. bad .. " of " .. total .. " off")
+-- Blackrock Depths, end to end: a long way in reasonable time
+local brd = DungeonNavData[230]
+local g = C.Grid(brd, 230)
+local function AnyFloor(fx, fy)
+    for r = 0, 40 do for dx = -r, r do for dy = -r, r do
+        local x, y = fx + dx * g.size, fy + dy * g.size
+        local f = C.FloorAt(brd, 230, x, y) if f then return x, y, f end
+    end end end
+end
+local ax, ay, af = AnyFloor(brd.w * 0.75, brd.h * 0.08)
+local bx, by, bf = AnyFloor(brd.w * 0.3, brd.h * 0.8)
+clock = os.clock()
+local long = C.Find(brd, 230, { x = ax, y = ay, f = af }, { x = bx, y = by, f = bf }, {})
+secs = os.clock() - clock
+check(long and secs < 1.5, "Blackrock Depths end to end: " .. (long and #long or 0) .. " corners in " .. math.floor(secs * 1000) .. " ms")
+
 io.write(("FloatingMap travel: %d checks ok\n"):format(n))

@@ -16,7 +16,7 @@ Rt.COLORS = {
 }
 Rt.REACH = 6                 -- yd: there, in a dungeon
 Rt.OFF = 10                  -- yd off the way in a dungeon...
-Rt.REPLAN_GAP = 2            -- s: ... planned again, at most this often
+Rt.REPLAN_GAP = 4            -- s: ... planned again, at most this often (a long way takes a tenth of a second)
 
 local dungeon                -- the route on DungeonNav's plan: { goal, legs, proj, progress, at }
 
