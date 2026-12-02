@@ -119,6 +119,7 @@ end
 local ns = {}
 assert(loadfile("MimezuPad.lua"))("FloatingMap", ns)
 assert(loadfile("Pure.lua"))("FloatingMap", ns)
+assert(loadfile("Route.lua"))("FloatingMap", ns)
 assert(loadfile("Card.lua"))("FloatingMap", ns)
 local events
 for _, f in ipairs(frames) do if f.scripts.OnEvent then events = f end end

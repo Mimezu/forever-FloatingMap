@@ -12,8 +12,8 @@
 -- pad). Only the game's map data is read (C_Map, C_MapExplorationInfo, C_QuestLog), and the
 -- quest areas are drawn by a QuestPOIFrame of our own. Its own frames only, so it shows and hides
 -- in combat too. The pad: its cursor (point at a line, A) as the mouse; or, asked for (Focus UI,
--- its "pad" binding, /fmap pad), MimezuPad's ring on the circles and the lines. Opening the card
--- never takes the pad.
+-- its "pad" binding, /fmap pad), MimezuPad's ring on the circles and the lines, the sticks on a reticle
+-- and the zoom (R3: the route to here). Opening the card never takes the pad.
 -- Open it: its key binding, /fmap, or Gamepad Companion's Choose > Windows > Floating map.
 -- Frame Gambit fades it as a whole: its target is FloatingMapFade, an empty frame over the card whose
 -- alpha Frame Gambit sets; the card's own alpha is its Opacity (and Moving) times that, on the card
@@ -84,6 +84,11 @@ local floors = { i = 1 }
 -- fitted to, why not (/fmap why)
 local mini = { w = 0, h = 0, why = "not tried yet" }
 local padFrame, pad                 -- pad mode: the frame MimezuPad holds while it's on; its handle
+-- The route to here (Route.lua): its lines on the art (lines, n used; head: you to the way), its stops
+-- and destination with the marks, what they were drawn from (sig); the pad's reticle (rx, ry in view
+-- px) and the sticks (sx, sy: the left; zy: the right)
+local route = { lines = {}, n = 0, head = {}, stops = {}, stopAt = {}, sig = {}, sx = 0, sy = 0, zy = 0,
+    youAt = {}, onAt = {} }
 
 ---------------------------------------------------------------------------
 -- Drawing bits
@@ -841,7 +846,7 @@ local function PlaceLabel()
     local b = dots.over or dots.tip
     if b and b:IsShown() and b.name then
         local floor = b.key == source and floors.Name()
-        bestName, bestX, bestY = floor and b.name .. "  9483  " .. floor or b.name, b.cx, DOTS.y + DOTS.size + 26
+        bestName, bestX, bestY = floor and b.name .. "  \194\183  " .. floor or b.name, b.cx, DOTS.y + DOTS.size + 26
     end
     if bestName then
         if label.text ~= bestName then label.text = bestName label:SetText(bestName) end
@@ -898,6 +903,9 @@ local LOOKS = {
     todo = Pick("Quest-In-Progress-Icon-yellow", "Interface\\GossipFrame\\IncompleteQuestIcon", 13, 6),
     done = Pick("UI-QuestPoi-QuestBangTurnIn", "Interface\\GossipFrame\\ActiveQuestIcon", 13, 6),
     party = Pick("WhiteCircle-RaidBlips", "Interface\\Minimap\\PartyRaidBlips", 12, 3),
+    -- (the route's stops and destination, as OpenMap On Gamepad draws them)
+    stop = Pick("WhiteCircle-RaidBlips", "Interface\\Minimap\\PartyRaidBlips", 9, 6),
+    goal = Pick("Waypoint-MapPin-Untracked", "Interface\\Minimap\\Ping\\ping5", 26, 7),
 }
 local function ClassRGB(unit)
     local _, class = UnitClass and UnitClass(unit)
@@ -912,7 +920,8 @@ end
 -- keeps them up while its map is on the card (its local lending hook). Read again each second
 local omHas = {}
 local NO_QUESTS = {}
-local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group" }
+-- (omgp_journey: OpenMap On Gamepad's route, drawn by it on OpenMap's map)
+local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group", "omgp_journey" }
 local function ReadOMKinds()
     local om = rawget(_G, "OpenMapAPI")
     for _, k in ipairs(OM_KINDS) do
@@ -945,7 +954,9 @@ end
 ---------------------------------------------------------------------------
 local function SetLevels(top)
     art:SetFrameLevel(top and top + 1 or levels.art)
+    route.layer:SetFrameLevel(top and top + 2 or levels.art + 2)
     marks:SetFrameLevel(top and top + 3 or levels.marks)
+    route.reticle:SetFrameLevel((top and top + 3 or levels.marks) + 4)
     corners:SetFrameLevel(top and top + 6 or levels.corners)
     grip:SetFrameLevel(top and top + 9 or levels.grip)
 end
@@ -1065,6 +1076,337 @@ local function DrawBosses()
     for i = n + 1, #plan.bosses do plan.bosses[i].ring:Hide() plan.bosses[i].icon:Hide() end
 end
 
+---------------------------------------------------------------------------
+-- The route to here (Route.lua), drawn on the card: its lines on the art in art pixels (they move
+-- and scale with it: set again only when the route or the map changes), the stretch from you to
+-- the way each frame, a dot where a step starts, the destination. Outdoors on the zone's art or
+-- OpenMap's map (OpenMap's map shows OpenMap On Gamepad's route itself: ours left out), in a dungeon
+-- on DungeonNav's plan. Set by a right-click, or R3 on the pad's reticle; again on it clears it.
+---------------------------------------------------------------------------
+route.LINE = { edge = 3.4, core = 1.8, dark = { 0.12, 0.08, 0.03 } }   -- px (OpenMap On Gamepad's look)
+route.GOAL_HIT = 16                  -- px: a click this near the destination clears it
+function route.Pad() return padFrame ~= nil and padFrame:IsShown() end
+
+-- the zone in the world (Pure: P.Affine), from where the game puts three of its points; per zone
+function route.Frame()
+    if route.fmap ~= mapID then
+        route.fmap, route.f, route.cont = mapID, nil, nil
+        if mapID and C_Map.GetWorldPosFromMapPos and CreateVector2D then
+            local function W(u, v)
+                local cont, pos = Call(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(u, v))
+                if not pos then return nil end
+                local x, y = Call(pos.GetXY, pos)
+                if type(x) == "number" and type(y) == "number" then return cont, { x, y } end
+            end
+            local cont, o = W(0, 0)
+            local _, r = W(1, 0)
+            local _, d = W(0, 1)
+            route.f = Call(P.Affine, o, r, d)
+            route.cont = route.f and cont or nil
+        end
+    end
+    return route.f
+end
+
+-- where a route can be set and drawn: "world" (a zone outdoors), "plan" (DungeonNav's), or nil
+function route.Space()
+    if source == "dungeonnav" then return plan.map and "plan" or nil end
+    if source == "dungeonmap" or Inside() then return nil end
+    return mapID and route.Frame() and "world" or nil
+end
+
+-- a line from (x1, y1) to (x2, y2) on the art (art px): a dark edge under a coloured core
+function route.Paint(l, w, x1, y1, x2, y2, r, g, b, a)
+    l.w = w
+    l:SetThickness(w / vS)
+    l:SetColorTexture(r, g, b, a)
+    l:SetStartPoint("TOPLEFT", art, x1, -y1)
+    l:SetEndPoint("TOPLEFT", art, x2, -y2)
+    l:Show()
+end
+function route.Seg(p, q, c)
+    local L = route.LINE
+    for k = 1, 2 do
+        route.n = route.n + 1
+        local l = route.lines[route.n]
+        if not l then
+            l = route.layer:CreateLine(nil, "ARTWORK")
+            if not l then return end
+            route.lines[route.n] = l
+        end
+        l:SetDrawLayer("ARTWORK", k)
+        if k == 1 then route.Paint(l, L.edge, p[1], p[2], q[1], q[2], L.dark[1], L.dark[2], L.dark[3], 0.75)
+        else route.Paint(l, L.core, p[1], p[2], q[1], q[2], c[1], c[2], c[3], 0.95) end
+    end
+end
+-- the stretch from you, every frame: two lines (edge, core) a piece, set only when they moved
+function route.Head(i, p, q, c)
+    local L = route.LINE
+    for k = 1, 2 do
+        local l = route.head[2 * (i - 1) + k]
+        if not l then
+            l = route.layer:CreateLine(nil, "ARTWORK")
+            if not l then return end
+            route.head[2 * (i - 1) + k] = l
+            l:SetDrawLayer("ARTWORK", k)
+        end
+        if not p then l:Hide()
+        elseif l.x1 ~= p[1] or l.y1 ~= p[2] or l.x2 ~= q[1] or l.y2 ~= q[2] or l.s ~= vS or not l:IsShown() then
+            l.x1, l.y1, l.x2, l.y2, l.s = p[1], p[2], q[1], q[2], vS
+            if k == 1 then route.Paint(l, L.edge, p[1], p[2], q[1], q[2], L.dark[1], L.dark[2], L.dark[3], 0.75)
+            else route.Paint(l, L.core, p[1], p[2], q[1], q[2], c[1], c[2], c[3], 0.95) end
+        end
+    end
+end
+
+-- the route's lines, stops and destination, on the art shown (art px; the stops and destination 0..1)
+function route.Build(cur, space)
+    route.n = 0
+    wipe(route.stopAt)
+    route.goalU, route.goalV, route.next, route.headC = nil, nil, nil, nil
+    local COLORS = ns.Route.COLORS
+    if cur.straight then
+        local g = cur.goal
+        if space == "plan" then route.goalU, route.goalV = g.x, g.y
+        else route.goalU, route.goalV = P.ToMap(route.f, g.x, g.y) end
+        route.next, route.headC = { route.goalU * artW, route.goalV * artH }, COLORS.walk
+        route.straight = true
+    else
+        route.straight = false
+        local f, cont = route.f, route.cont
+        for i = cur.index, #cur.legs do
+            local leg = cur.legs[i]
+            local geom = leg.from and leg.from.cont == cont and ns.Route.Geometry(cur, leg) or nil
+            local c = COLORS[leg.kind] or COLORS.walk
+            if geom and #geom >= 2 then
+                local start = 1
+                if i == cur.index and leg.kind == "walk" then
+                    -- (from where you are on it: the part walked is gone)
+                    local j = cur.proj and cur.proj.j
+                    if j and j < #geom then start = j + 1 end
+                end
+                local pts = {}
+                for k = start, #geom do
+                    local u, v = P.ToMap(f, geom[k].x, geom[k].y)
+                    pts[#pts + 1] = { u * artW, v * artH }
+                end
+                if i == cur.index and leg.kind == "walk" then route.next, route.headC = pts[1], c end
+                pts = P.Thin(pts, 2)
+                for k = 2, #pts do route.Seg(pts[k - 1], pts[k], c) end
+            end
+            -- (a dot where the next step starts, in its colour)
+            local to = leg.to
+            if i < #cur.legs and to and to.cont == cont then
+                local u, v = P.ToMap(f, to.x, to.y)
+                route.stopAt[#route.stopAt + 1] = { u, v, COLORS[cur.legs[i + 1].kind] or COLORS.walk }
+            end
+        end
+        local g = cur.goal
+        if g and g.cont == cont then route.goalU, route.goalV = P.ToMap(f, g.x, g.y) end
+    end
+    for i = route.n + 1, #route.lines do route.lines[i]:Hide() end
+end
+
+route.NONE = {}
+function route.Hide()
+    if route.n == 0 and not route.shown then return end
+    route.shown = false
+    route.n = 0
+    for _, l in ipairs(route.lines) do l:Hide() end
+    for _, l in ipairs(route.head) do l:Hide() end
+    for _, t in ipairs(route.stops) do t:Hide() end
+    if route.goal then route.goal:Hide() end
+    route.sig.plan, route.sig.goal = nil, nil
+end
+
+-- every frame, from Layout (px, py: you, 0..1 on the art; nil: not known)
+function route.Draw(px, py)
+    local space = route.Space()
+    local cur = space and ns.Route.Current(space, plan.id) or nil
+    route.cur, route.space = cur, space
+    -- (OpenMap's map on the card draws OpenMap On Gamepad's route itself)
+    if cur and cur.engine and omHas.omgp_journey then
+        -- (still found by a click or the reticle, and named)
+        route.Hide()
+        local g = cur.goal
+        route.goalU, route.goalV = nil, nil
+        if g and g.cont == route.cont and route.f then
+            route.goalU, route.goalV = P.ToMap(route.f, g.x, g.y)
+            local vx, vy = At(route.goalU, route.goalV)
+            Near(vx, vy, route.label)
+        end
+        return
+    end
+    if not cur then route.goalU = nil route.Hide() return end
+    route.shown = true
+    local sig, j = route.sig, cur.proj and cur.proj.j
+    if route.dirty or sig.plan ~= (cur.plan or route.NONE) or sig.goal ~= cur.goal or sig.index ~= cur.index or sig.j ~= j
+        or sig.map ~= mapID or sig.space ~= space or sig.w ~= artW then
+        route.dirty = false
+        sig.plan, sig.goal, sig.index, sig.j, sig.map, sig.space, sig.w = cur.plan or route.NONE, cur.goal, cur.index, j, mapID, space, artW
+        route.Build(cur, space)
+        route.vS = vS
+    end
+    -- (the zoom changed: the lines kept as thick on the screen)
+    if route.vS ~= vS then
+        route.vS = vS
+        for i = 1, route.n do local l = route.lines[i] l:SetThickness(l.w / vS) end
+    end
+    -- from you to the way: to where you are on the walk, then on to it; straight: to the destination
+    -- (two points kept: nothing made per frame)
+    local you, onIt = px and route.youAt or nil, nil
+    if you then you[1], you[2] = px * artW, py * artH end
+    local p = cur.proj
+    if you and p and not cur.straight and route.next and p.x and route.f then
+        local u, v = P.ToMap(route.f, p.x, p.y)
+        onIt = route.onAt
+        onIt[1], onIt[2] = u * artW, v * artH
+    end
+    local c = route.headC
+    if you and route.next then
+        route.Head(1, you, onIt or route.next, c)
+        route.Head(2, onIt, route.next, c)
+    else
+        route.Head(1, nil) route.Head(2, nil)
+    end
+    -- the stops, the destination (the game's own waypoint marks ours without OpenMap On Gamepad)
+    for i, s in ipairs(route.stopAt) do
+        local t = Take(route.stops, i, marks, "ARTWORK", 6)
+        if t.look ~= LOOKS.stop then Look(t, LOOKS.stop) end
+        t:SetVertexColor(s[3][1], s[3][2], s[3][3])
+        Mark(t, At(s[1], s[2]))
+    end
+    HideFrom(route.stops, #route.stopAt + 1)
+    if route.goalU then
+        local vx, vy = At(route.goalU, route.goalV)
+        if cur.waypoint then route.goal:Hide() else Mark(route.goal, vx, vy) end
+        Near(vx, vy, route.label)
+    else
+        route.goal:Hide()
+    end
+end
+
+-- each second: the destination's words (its name, the time or the way left), our own route's end
+function route.Second()
+    local cur, space = route.cur, route.space
+    if not cur then route.label = nil return end
+    local name = cur.goal and (cur.goal.name or cur.goal.title)
+    if not name and cur.engine then name = Call(cur.engine.Travel.GoalName, cur.goal) end
+    local px, py = You()
+    local yd
+    if cur.straight and px and route.goalU then
+        if space == "plan" then
+            yd = ns.Route.PlanYards(plan.map, px, py, route.goalU, route.goalV)
+        elseif route.f then
+            local x, y = P.ToWorld(route.f, px, py)
+            yd = math.sqrt((x - cur.goal.x) ^ 2 + (y - cur.goal.y) ^ 2)
+        end
+        ns.Route.Check(space, yd)
+    end
+    local remaining = ns.Route.Remaining(cur)
+    local left = remaining and P.Clock(remaining) or yd and P.Yards(yd)
+    name = name or "Destination"
+    route.label = left and name .. "  \194\183  " .. left or name
+    -- (OpenMap's map on the card: OpenMap On Gamepad's own drawing there kept up with you)
+    if cur.engine and omHas.omgp_journey then
+        local R, q = cur.engine.TravelRoute, cur.proj
+        if R and q then Call(R.Show, cur.plan, cur.index, { j = q.j, x = q.x, y = q.y, px = q.px, py = q.py }, remaining) end
+    end
+end
+
+-- A right-click or R3 at (vx, vy) on the view: on the destination, cleared; on a mark, a route to
+-- it (its name); elsewhere, to that spot
+function route.At(vx, vy)
+    local space = route.Space()
+    if not (space and artW and vS > 0) then return end
+    if route.goalU then
+        local gx, gy = At(route.goalU, route.goalV)
+        if (gx - vx) ^ 2 + (gy - vy) ^ 2 <= route.GOAL_HIT ^ 2 then
+            ns.Route.Clear(space)
+            route.dirty, route.label = true, nil
+            return
+        end
+    end
+    local name
+    if route.hit and route.hitX and route.hit ~= route.label then vx, vy, name = route.hitX, route.hitY, route.hit end
+    local u, v = (vx - vL) / (artW * vS), (vy - vT) / (artH * vS)
+    local goal
+    if space == "plan" then
+        goal = { space = "plan", id = plan.id, x = u, y = v, name = name }
+    else
+        local x, y = P.ToWorld(route.f, u, v)
+        goal = { space = "world", cont = route.cont, x = x, y = y, name = name }
+        if u >= 0 and u <= 1 and v >= 0 and v <= 1 then goal.map, goal.mx, goal.my = mapID, u, v end
+    end
+    if ns.Route.Go(goal) then route.dirty = true route.label = name end
+end
+-- the pad's reticle on its destination (R3 clears it)
+function route.OnGoal()
+    if not (route.rx and route.goalU and route.space) then return false end
+    local gx, gy = At(route.goalU, route.goalV)
+    return (gx - route.rx) ^ 2 + (gy - route.ry) ^ 2 <= route.GOAL_HIT ^ 2
+end
+
+-- The pad's reticle, as Blizzard's gamepad map: the left stick moves it at the game's map speed
+-- (GamepadMapScrollSpeed), the map sliding under it at an edge; the right stick zooms round it
+-- (GamepadMapZoomSpeed); it starts in the middle. Every frame while the pad is on the card.
+function route.CVar(name, default)
+    local v = GetCVar and tonumber((Call(GetCVar, name)))
+    return v and v > 0 and v or default
+end
+function route.Move(dt)
+    if not (artW and vW > 0 and vS > 0) then return end
+    if not route.rx then
+        route.rx, route.ry = vW / 2, vH / 2
+        route.speed = route.CVar("GamepadMapScrollSpeed", 400)
+        route.zoomRate = route.CVar("GamepadMapZoomSpeed", 1) * 0.9
+        route.edge = math.max(14, route.CVar("GamepadMapEdgePanDistance", 24))
+    end
+    route.rx, route.ry = P.Clamp(route.rx, route.edge, math.max(route.edge, vW - route.edge)),
+        P.Clamp(route.ry, route.edge, math.max(route.edge, vH - route.edge))
+    local sx, sy = P.Stick(route.sx, route.sy)
+    if sx ~= 0 or sy ~= 0 then
+        local rx, ry, slideX, slideY = P.Reticle(route.rx, route.ry, sx, sy, route.speed, dt, vW, vH, route.edge)
+        route.rx, route.ry = rx, ry
+        if slideX ~= 0 or slideY ~= 0 then
+            local zx, zy = P.Centre(vW, vH, artW, artH, vS, vL, vT)
+            pan = pan or {}
+            pan.x, pan.y = zx + slideX / (artW * vS), zy + slideY / (artH * vS)
+        end
+    end
+    local _, zy = P.Stick(0, route.zy)
+    if zy ~= 0 then
+        if source == "dungeonmap" then
+            -- (DungeonMap's minimap zooms in notches)
+            route.notch = (route.notch or 0) + dt
+            local dm = DM()
+            if route.notch > 0.3 and dm then route.notch = 0 Call(dm.Zoom, zy > 0 and 1 or -1) end
+        else
+            route.ZoomBy(math.exp(zy * route.zoomRate * dt), route.rx, route.ry)
+        end
+    end
+end
+function route.Reticle()
+    local r = route.reticle
+    if not r then return end
+    if not (route.Pad() and route.rx and artW) then
+        if r:IsShown() then r:Hide() end
+        return
+    end
+    if r.x ~= route.rx or r.y ~= route.ry then
+        r.x, r.y = route.rx, route.ry
+        r:ClearAllPoints()
+        r:SetPoint("CENTER", view, "TOPLEFT", route.rx, -route.ry)
+    end
+    if not r:IsShown() then r:Show() end
+    -- (R3's word in the legend: Route, or Clear on the destination)
+    local on = route.OnGoal()
+    if on ~= route.wasOn then
+        route.wasOn = on
+        if pad and pad.Refresh then Call(pad.Refresh, pad) end
+    end
+end
+
 local function Layout()
     vW, vH = view:GetWidth() or 0, view:GetHeight() or 0
     -- (OpenMap took its map back: its world map opened)
@@ -1101,6 +1443,8 @@ local function Layout()
     end
     if pan then
         vS, vL, vT = P.View(vW, vH, artW, artH, zoom, pan.x, pan.y, free)
+        -- (kept to where the view could go: a slide back starts at once)
+        if not panDrag then pan.x, pan.y = P.Centre(vW, vH, artW, artH, vS, vL, vT) end
     else
         vS, vL, vT = P.View(vW, vH, artW, artH, zoom, px, py, free)
     end
@@ -1120,6 +1464,8 @@ local function Layout()
         local x, y = GetCursorPosition()
         local es = view:GetEffectiveScale()
         cx, cy = x / es - (view:GetLeft() or 0), (view:GetTop() or 0) - y / es
+    elseif route.Pad() and route.rx then
+        cx, cy = route.rx, route.ry                   -- (the pad's reticle)
     end
     -- the places, then rares, under the quests (none of ours on a dungeon source's map)
     local own = OwnMarks()
@@ -1179,6 +1525,10 @@ local function Layout()
     else
         arrow:Hide()
     end
+    route.Draw(px, py)
+    route.Reticle()
+    -- (what a right-click or R3 lands on: the mark named, before a circle's name takes the label)
+    route.hit, route.hitX, route.hitY = bestName, bestX, bestY
     PlaceLabel()
 end
 
@@ -1444,7 +1794,9 @@ end
 -- Pad mode: MimezuPad's ring on the circles and the lines, on a frame of the card's shown only while
 -- it's on (the library's stack takes the most recently shown attached window; hiding it lets go).
 -- D-pad: between them (left / right on a line move its bead); A picks; B gives the pad back; L1 / R1
--- step the map; L2 / R2 zoom. The sticks are never taken. Out of combat (the library's rule). Asked
+-- step the map; L2 / R2 zoom. The sticks, as on Blizzard's gamepad map: the left moves a reticle, the right
+-- zooms round it; R3 sets the route to the reticle (on its destination: clears it). Out of combat (the
+-- library's rule; the sticks go back to the game in a fight). Asked
 -- for by Focus UI (below), the "pad" binding or /fmap pad; opening the card never takes it.
 ---------------------------------------------------------------------------
 local ZOOM_KEYS = { PADLTRIGGER = -1, PADRTRIGGER = 1 }
@@ -1458,15 +1810,42 @@ local function Zoom(delta)
         if dm then Call(dm.Zoom, delta) end
         return
     end
+    route.ZoomBy(delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP)
+end
+-- the zoom times k, within what the map round the zone allows; round the view's point (rx, ry: the
+-- pad's reticle) if given, else its centre
+function route.ZoomBy(k, rx, ry)
     local lo, hi = P.ZOOM[1], P.ZOOM[2]
     if lentTop then lo, hi = P.WorldZoom(vW, vH, artW or 1, artH or 1, worldRect), P.ZOOM_FREE[2] end
-    db.zoom = P.Clamp(P.Clamp(db.zoom, lo, hi) * (delta > 0 and ZOOM_STEP or 1 / ZOOM_STEP), lo, hi)
+    local was = P.Clamp(db.zoom, lo, hi)
+    db.zoom = P.Clamp(was * k, lo, hi)
+    if not (rx and artW and vS > 0) or db.zoom == was then return end
+    local s1 = vS * db.zoom / was
+    local x, y = P.ZoomAround(vW, vH, artW, artH, vS, vL, vT, s1, rx, ry)
+    pan = pan or {}
+    pan.x, pan.y = x, y
 end
 
 local function BuildPad()
     padFrame = CreateFrame("Frame", nil, card)
     padFrame:SetAllPoints(card)
     padFrame:Hide()
+    -- the sticks while the pad is on the card, as on Blizzard's gamepad map: the left moves the reticle,
+    -- the right zooms; taken from the game (you don't walk, the camera stays) only then, and never in a
+    -- fight (hidden then: Hide is allowed in combat, input changes aren't)
+    local sticks = CreateFrame("Frame", nil, padFrame)
+    route.sticks = sticks
+    if sticks.EnableGamePadStick then
+        pcall(sticks.EnableGamePadStick, sticks, true)
+        pcall(sticks.SetPropagateKeyboardInput, sticks, false)
+        sticks:SetScript("OnGamePadStick", function(_, stick, x, y)
+            if stick == "Left" or stick == "Movement" then route.sx, route.sy = x or 0, y or 0
+            elseif stick == "Right" or stick == "Camera" then route.zy = y or 0 end
+        end)
+    end
+    sticks:SetScript("OnHide", function() route.sx, route.sy, route.zy = 0, 0, 0 end)
+    -- (R3 in the legend: the card's own; the press itself is ours, in own below)
+    card.padSwitch = function() end
     local lib = rawget(_G, "MimezuPad")
     if not (type(lib) == "table" and type(lib.Attach) == "function") then return end
     pad = lib.Attach(padFrame, {
@@ -1480,6 +1859,11 @@ local function BuildPad()
         tabs = function(dir) API.Next(dir) end,
         -- (the zoom in own: the focus stays where it is; groups and hasGroups put L2 / R2 in the legend)
         own = function(button)
+            -- (R3: the route to the reticle, or cleared on its destination)
+            if button == "PADRSTICK" then
+                if route.rx then route.At(route.rx, route.ry) end
+                return true
+            end
             local dir = ZOOM_KEYS[button]
             if not dir then return false end
             Zoom(dir)
@@ -1489,7 +1873,9 @@ local function BuildPad()
         hasGroups = function() return true end,
         close = function() API.Pad(false) end,
         footer = { card, "BOTTOMLEFT", PAD + R - 2, 4 },
-        words = { PADSHOULDERS = "Map", PADTRIGGERS = "Zoom" },
+        words = function()
+            return { PADSHOULDERS = "Map", PADTRIGGERS = "Zoom", PADRSTICK = route.OnGoal() and "Clear" or "Route" }
+        end,
     })
 end
 
@@ -1583,7 +1969,11 @@ local function Tick(_, dt)
         ReadOMKinds()
         if source == "dungeonnav" then Locate(true) end     -- (DungeonNav's window closing stopped it)
         TraceLocator()
+        route.Second()
     end
+    -- (the pad on the card: the reticle and the zoom on the sticks; off: the reticle back in the middle
+    -- next time)
+    if PadOn() then route.Move(dt) else route.rx = nil end
     -- (a lent map, free again: borrowed back)
     lendWait = lendWait + dt
     if lendWait > 0.25 then
@@ -1600,7 +1990,7 @@ local function Tick(_, dt)
         pan.x, pan.y = nx, ny
     end
     if pan and not panDrag then
-        if card:IsMouseOver() then idle = 0 else idle = idle + dt end
+        if card:IsMouseOver() or PadOn() then idle = 0 else idle = idle + dt end
         if idle > 3 then
             local px, py = You()
             px, py = px or 0.5, py or 0.5
@@ -1674,7 +2064,15 @@ local function BuildBox()
         panDrag = { x = x / es, y = y / es, cx = zx, cy = zy }
         idle = 0
     end)
-    view:SetScript("OnMouseUp", function() panDrag = nil end)
+    view:SetScript("OnMouseUp", function(self, button)
+        panDrag = nil
+        -- (a right-click: the route to here, or cleared on its destination)
+        if button == "RightButton" and GetCursorPosition then
+            local x, y = GetCursorPosition()
+            local es = self:GetEffectiveScale()
+            route.At(x / es - (self:GetLeft() or 0), (self:GetTop() or 0) - y / es)
+        end
+    end)
     view:SetScript("OnHide", function() panDrag = nil end)
     view:SetScript("OnMouseWheel", function(_, delta) Zoom(delta) end)
     art = CreateFrame("Frame", nil, view)
@@ -1705,6 +2103,43 @@ local function BuildBox()
         arrow:SetTexture(ARROW)
         arrow:SetSize(22, 22)
     end
+    -- the route: its lines on the art (over the quest areas, under the marks), its destination with the
+    -- marks; the pad's reticle over them (Blizzard's gamepad map's own: a gold diamond on a dark one,
+    -- coming in as its does)
+    route.layer = CreateFrame("Frame", nil, art)
+    route.layer:SetPoint("TOPLEFT", art, "TOPLEFT")
+    route.layer:SetSize(1, 1)
+    route.layer:SetFrameLevel(art:GetFrameLevel() + 2)
+    route.goal = marks:CreateTexture(nil, "ARTWORK", nil, 7)
+    Look(route.goal, LOOKS.goal)
+    route.goal:SetVertexColor(1, 0.85, 0.3)
+    route.goal:Hide()
+    local r = CreateFrame("Frame", nil, marks)
+    r:SetSize(38, 38)
+    r:SetFrameLevel(marks:GetFrameLevel() + 4)
+    r:Hide()
+    for i, size in ipairs({ 38, 35 }) do
+        local t = r:CreateTexture(nil, "OVERLAY", nil, i)
+        t:SetPoint("CENTER")
+        if Atlas("gamepad-mapquestlog-cursor-diamond-gold") then
+            t:SetAtlas("gamepad-mapquestlog-cursor-diamond-gold")
+        else
+            t:SetTexture("Interface\\Minimap\\Ping\\ping4")
+        end
+        t:SetSize(size, size)
+        if i == 1 then t:SetVertexColor(0, 0, 0, 1) end
+    end
+    local intro = r.CreateAnimationGroup and r:CreateAnimationGroup()
+    if intro then
+        local a = intro:CreateAnimation("Alpha")
+        pcall(a.SetFromAlpha, a, 0) pcall(a.SetToAlpha, a, 1) pcall(a.SetDuration, a, 0.25)
+        local s = intro:CreateAnimation("Scale")
+        if not pcall(s.SetScaleFrom, s, 1.5, 1.5) then pcall(s.SetFromScale, s, 1.5, 1.5) end
+        if not pcall(s.SetScaleTo, s, 1, 1) then pcall(s.SetToScale, s, 1, 1) end
+        pcall(s.SetDuration, s, 0.25) pcall(s.SetSmoothing, s, "IN")
+        r:SetScript("OnShow", function() intro:Stop() intro:Play() end)
+    end
+    route.reticle = r
     corners = CreateFrame("Frame", nil, box)
     corners:SetAllPoints(box)
     corners:SetFrameLevel(marks:GetFrameLevel() + 5)
@@ -1864,6 +2299,8 @@ events:RegisterEvent("ZONE_CHANGED_INDOORS")
 events:RegisterEvent("NEW_WMO_CHUNK")
 events:RegisterEvent("QUEST_LOG_UPDATE")
 events:RegisterEvent("MAP_EXPLORATION_UPDATED")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
 -- (the places' own events: any this client hasn't got is skipped; the places are read again
 -- with the zone anyway)
 local PLACE_EVENTS = { "TAXI_NODE_STATUS_CHANGED", "AREA_POIS_UPDATED", "QUESTLINE_UPDATE", "USER_WAYPOINT_UPDATED",
@@ -1883,7 +2320,14 @@ events:SetScript("OnEvent", function(_, event, name)
         db = FloatingMapDB
     elseif event == "PLAYER_LOGIN" then
         Focus.Hook()
+        -- (OpenMap On Gamepad's route changed: drawn again)
+        local o = rawget(_G, "OpenMapOnGamepad")
+        if type(o) == "table" and type(o.On) == "function" then pcall(o.On, "TRAVEL", function() route.dirty = true end) end
         if db.shown then API.Show() end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        if route.sticks then route.sticks:Hide() end     -- (the sticks back to the game for the fight)
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if route.sticks then route.sticks:Show() end
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
     elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "NEW_WMO_CHUNK" then

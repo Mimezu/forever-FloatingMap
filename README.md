@@ -34,12 +34,27 @@ the title is the dungeon's name; click the gold circle again for the next floor.
   takes it back while open.
 - **DungeonNav** (in a dungeon it has a plan of): the plan, its bosses, you on it found by its locator.
 
+## Route to here
+
+- **Right-click** the map: a route there. On an icon: to it, by name. On the destination: cleared.
+- **Pad**: R3 on the reticle, the same.
+- With **OpenMap On Gamepad**: its own route (roads, flight paths, boats), the same one as on its
+  map, with the game's arrow. Without it: a straight line and the game's waypoint.
+- In a dungeon, on **DungeonNav**'s plan: a straight line from you.
+- Hover the destination: its name and the time or yards left.
+- On the card only.
+
 ## Pad
 
 Opening the card never takes the pad. **Focus UI** with the card open (and no game window to
 focus) puts the pad on it; again gives it back. Also the binding **Floating map: pad** or
-`/fmap pad`. D-pad: circles and lines. A: pick. B: give the pad back. L1 / R1: the map
-(also **Floating map: next map**, `/fmap next`). L2 / R2: zoom. Sticks: never taken.
+`/fmap pad`. As on Blizzard's gamepad map:
+
+- Left stick: the reticle (the map slides at an edge). Right stick: zoom.
+- R3: route to the reticle; on the destination, cleared.
+- D-pad: circles and lines. A: pick. B: give the pad back.
+- L1 / R1: the map (also **Floating map: next map**, `/fmap next`). L2 / R2: zoom.
+- In a fight the sticks go back to the game.
 
 ## Open it
 
@@ -49,4 +64,5 @@ focus) puts the pad on it; again gives it back. Also the binding **Floating map:
 
 ## Tests
 
-`lua5.1 tests/Pure.lua`, `tests/Smoke.lua`, `tests/Sources.lua`, `tests/OpenMapLend.lua` from this folder.
+`lua5.1 tests/Pure.lua`, `tests/Smoke.lua`, `tests/Sources.lua`, `tests/OpenMapLend.lua`,
+`tests/Route.lua` from this folder.

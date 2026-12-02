@@ -177,3 +177,69 @@ function P.Tile(k, count, total, tile)
     while file < px do file = file * 2 end
     return px, px / file
 end
+
+---------------------------------------------------------------------------
+-- Routes (Route.lua: the card's route to here)
+---------------------------------------------------------------------------
+-- A map in the world, from where three of its points are (its top left o, top right r, bottom left
+-- d: { x, y } world yards): any axes, any turn. nil: no map there.
+function P.Affine(o, r, d)
+    if not (o and r and d) then return nil end
+    local a, b, c, e = r[1] - o[1], d[1] - o[1], r[2] - o[2], d[2] - o[2]
+    local det = a * e - b * c
+    if det == 0 or det ~= det then return nil end
+    return { o[1], o[2], a, b, c, e, det }
+end
+function P.ToWorld(f, u, v) return f[1] + f[3] * u + f[4] * v, f[2] + f[5] * u + f[6] * v end
+function P.ToMap(f, x, y)
+    local dx, dy = x - f[1], y - f[2]
+    return (f[6] * dx - f[4] * dy) / f[7], (f[3] * dy - f[5] * dx) / f[7]
+end
+
+-- a line's points ({ x, y }) kept at least `gap` apart, its ends always kept
+function P.Thin(pts, gap)
+    local out, n = {}, #pts
+    if n == 0 then return out end
+    out[1] = pts[1]
+    local g2 = gap * gap
+    for i = 2, n - 1 do
+        local l, p = out[#out], pts[i]
+        local dx, dy = p[1] - l[1], p[2] - l[2]
+        if dx * dx + dy * dy >= g2 then out[#out + 1] = p end
+    end
+    if n > 1 then out[#out + 1] = pts[n] end
+    return out
+end
+
+-- The pad's reticle, as Blizzard's gamepad map moves its own (SoftCursor, MapCanvas_ScrollContainer):
+-- the left stick at a speed inside the map, the map sliding when it presses on an edge, the right
+-- stick zooming round it.
+P.DEAD = 0.15                        -- a stick's rest
+function P.Stick(x, y)
+    if not (x and y) or x * x + y * y < P.DEAD * P.DEAD then return 0, 0 end
+    return x, y
+end
+-- the reticle moved (view px, y down; sx, sy the stick, y up) and kept `edge` inside the view;
+-- the slide the map takes (view px) where it presses on an edge
+function P.Reticle(x, y, sx, sy, speed, dt, w, h, edge)
+    local nx, ny = x + sx * speed * dt, y - sy * speed * dt
+    local cx = P.Clamp(nx, edge, math.max(edge, w - edge))
+    local cy = P.Clamp(ny, edge, math.max(edge, h - edge))
+    local px = (nx ~= cx) and sx * speed * dt or 0
+    local py = (ny ~= cy) and -sy * speed * dt or 0
+    return cx, cy, px, py
+end
+-- a zoom round a point of the view (rx, ry): the new centre (0..1 on the art) keeping the art point
+-- under it where it is
+function P.ZoomAround(vw, vh, W, H, s0, l0, t0, s1, rx, ry)
+    local u, v = (rx - l0) / (W * s0), (ry - t0) / (H * s0)
+    return P.Centre(vw, vh, W, H, s1, rx - u * W * s1, ry - v * H * s1)
+end
+
+-- a time left: "3:20", "1 h 05"; a distance: "42 yd"
+function P.Clock(secs)
+    secs = math.max(0, math.floor((tonumber(secs) or 0) + 0.5))
+    if secs >= 3600 then return ("%d h %02d"):format(math.floor(secs / 3600), math.floor(secs % 3600 / 60)) end
+    return ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
+end
+function P.Yards(d) return ("%d yd"):format(math.floor((tonumber(d) or 0) + 0.5)) end
