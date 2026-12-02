@@ -38,11 +38,13 @@ the title is the dungeon's name; click the gold circle again for the next floor.
 
 - **Right-click** the map: a route there. On an icon: to it, by name. On the destination: cleared.
 - **Pad**: R3 on the reticle, the same.
-- With **OpenMap On Gamepad**: its own route (roads, flight paths, boats), the same one as on its
-  map, with the game's arrow. Without it: a straight line and the game's waypoint.
-- In a dungeon, on **DungeonNav**'s plan: a straight line from you.
-- Hover the destination: its name and the time or yards left.
-- On the card only.
+- Outdoors: the quickest way, by roads, your flight paths, boats, zeppelins, the Darnassus portal
+  and the Deeprun Tram, with the game's arrow. Planned again if you leave it, kept after a /reload.
+- In a dungeon, on **DungeonNav**'s plan: through its corridors, learned as you walk them (the
+  plan's rooms till then).
+- Hover the destination: its name and the time or yards left. On the card only.
+- Route engine adapted from OpenMap On Gamepad (nolwe) and Shortest Path Forever (cjber), so
+  Floating Map is GPL-3.0-or-later (`LICENSE`); flight data from OpenMap (MIT).
 
 ## Pad
 
@@ -65,4 +67,4 @@ focus) puts the pad on it; again gives it back. Also the binding **Floating map:
 ## Tests
 
 `lua5.1 tests/Pure.lua`, `tests/Smoke.lua`, `tests/Sources.lua`, `tests/OpenMapLend.lua`,
-`tests/Route.lua` from this folder.
+`tests/Route.lua`, `tests/Travel.lua` from this folder.

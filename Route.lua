@@ -1,24 +1,24 @@
--- FloatingMap's route to here (tests/Route.lua). Set on the card: a right-click, or R3 on the pad's
--- reticle; again on the destination clears it. Drawn on the card only.
--- Outdoors with OpenMap On Gamepad: its own route (its planner: the roads, your flight paths, boats,
--- zeppelins; its guide: the steps, the game's arrow), so one route in the game, the same on its map
--- and on the card. Without it: a straight line, and the game's waypoint for its arrow.
--- In a dungeon, on DungeonNav's plan: a straight line from you (no corridors are known), cleared
--- when you get there.
+-- FloatingMap's route to here (tests/Route.lua): what the card asks for and draws. Set on the card (a
+-- right-click, or R3 on the pad's reticle); again on the destination clears it. Drawn on the card only.
+-- Outdoors: Travel/ (the planner: roads, your flight paths, boats, zeppelins, the Darnassus portal and
+-- the Deeprun Tram, the walking grid; the guide: the steps and the game's arrow).
+-- In a dungeon, on DungeonNav's plan: Travel/Corridors.lua's way (learned from your walks, the plan's
+-- rooms till then), followed as you go: planned again when you leave it, cleared when you get there.
 local _, ns = ...
-local P = ns.P
 
 local Rt = {}
 ns.Route = Rt
 
--- the lines' colours, as OpenMap On Gamepad draws each kind of step
+-- the lines' colours, one per kind of step (OpenMap On Gamepad's)
 Rt.COLORS = {
     walk = { 0.95, 0.95, 0.95 }, flight = { 0.95, 0.78, 0.35 }, boat = { 0.30, 0.55, 0.95 },
     zeppelin = { 0.90, 0.25, 0.20 }, portal = { 0.70, 0.40, 0.95 }, tram = { 0.60, 0.68, 0.78 },
 }
-Rt.REACH = { world = 25, plan = 6 }  -- yd: there
+Rt.REACH = 6                 -- yd: there, in a dungeon
+Rt.OFF = 10                  -- yd off the way in a dungeon...
+Rt.REPLAN_GAP = 2            -- s: ... planned again, at most this often
 
-local own                            -- our own route: { space, goal, waypoint }
+local dungeon                -- the route on DungeonNav's plan: { goal, legs, proj, progress, at }
 
 local function Call(f, ...)
     if type(f) ~= "function" then return nil end
@@ -27,119 +27,23 @@ local function Call(f, ...)
     return nil
 end
 
--- OpenMap On Gamepad, its routes on (nil: not loaded, or its routes off)
-function Rt.Engine()
-    local o = rawget(_G, "OpenMapOnGamepad")
-    local T = type(o) == "table" and o.Travel
-    if not (type(T) == "table" and type(T.Go) == "function" and type(T.Live) == "function") then return nil end
-    local opts = type(o.db) == "table" and o.db.options
-    if not (type(opts) == "table" and opts.travel) then return nil end
-    return o
-end
-
--- the game's waypoint, set by us and still there
-local function OurWaypoint()
-    local w = own and own.waypoint
-    if not (w and C_Map and C_Map.GetUserWaypoint) then return false end
-    local p = Call(C_Map.GetUserWaypoint)
-    if not (type(p) == "table" and p.uiMapID == w[1] and p.position) then return false end
-    local x, y = Call(p.position.GetXY, p.position)
-    return x ~= nil and math.abs(x - w[2]) < 0.001 and math.abs(y - w[3]) < 0.001
-end
-local function SetWaypoint(goal)
-    if not (goal.map and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then return nil end
-    if C_Map.CanSetUserWaypointOnMap and not Call(C_Map.CanSetUserWaypointOnMap, goal.map) then return nil end
-    local point = Call(UiMapPoint.CreateFromCoordinates, goal.map, goal.mx, goal.my)
-    if not point then return nil end
-    Call(C_Map.SetUserWaypoint, point)
-    if C_Map.HasUserWaypoint and not Call(C_Map.HasUserWaypoint) then return nil end
-    if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then Call(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
-    return { goal.map, goal.mx, goal.my }
-end
-local function DropOwn()
-    if OurWaypoint() and C_Map.ClearUserWaypoint then Call(C_Map.ClearUserWaypoint) end
-    own = nil
-end
-
--- A route to `goal`: { space = "world", cont, x, y (yards), map, mx, my (when on a map), name } or
--- { space = "plan", id (the instance), x, y (0..1 on DungeonNav's plan), name }. True: set.
-function Rt.Go(goal)
-    if not goal then return false end
-    if goal.space == "world" then
-        local o = Rt.Engine()
-        if o then
-            local g = { cont = goal.cont, x = goal.x, y = goal.y, map = goal.map, mx = goal.mx, my = goal.my, name = goal.name }
-            local ok, started = pcall(o.Travel.Go, g)
-            if ok and started then
-                if own and own.space == "world" then DropOwn() end
-                return true
-            end
-            return false
-        end
+---------------------------------------------------------------------------
+-- In a dungeon: the way on the plan
+---------------------------------------------------------------------------
+-- (the way from `here` to the goal, as one walk in 0..1 of the plan)
+local function Way(map, id, here, goal)
+    local C = ns.Corridors
+    local from = { x = here.x * map.w, y = here.y * map.h, f = here.f }
+    local to = { x = goal.x * map.w, y = goal.y * map.h, f = goal.f }
+    local pts = C and C.Find(map, id, from, to) or nil
+    local out = {}
+    if pts then
+        for i, p in ipairs(pts) do out[i] = { x = p[1] / map.w, y = p[2] / map.h, f = p[3] } end
+    else
+        out = { { x = here.x, y = here.y, f = here.f }, { x = goal.x, y = goal.y, f = goal.f } }
     end
-    if own then DropOwn() end
-    own = { space = goal.space, goal = goal }
-    if goal.space == "world" then own.waypoint = SetWaypoint(goal) end
-    return true
+    return { { kind = "walk", points = out, from = out[1], to = out[#out] } }
 end
-
--- the route drawn in this space (the map on the card; id: the dungeon shown): ours, else OpenMap On
--- Gamepad's outdoors
--- (one table, filled again each frame: nothing made per frame)
-local cur = {}
-function Rt.Current(space, id)
-    if own and own.space == space and (space ~= "plan" or own.goal.id == id) then
-        cur.plan, cur.legs, cur.index, cur.proj, cur.engine = nil, nil, nil, nil, nil
-        cur.goal, cur.straight, cur.waypoint = own.goal, true, own.waypoint ~= nil
-        return cur
-    end
-    if space ~= "world" then return nil end
-    local o = Rt.Engine()
-    if not (o and Call(o.Travel.Active)) then return nil end
-    local plan, index, proj, goal = Call(o.Travel.Live)
-    if not (type(plan) == "table" and type(plan.legs) == "table" and #plan.legs > 0) then return nil end
-    cur.plan, cur.legs, cur.index, cur.proj, cur.engine = plan, plan.legs, index or 1, proj, o
-    cur.goal, cur.straight, cur.waypoint = goal or plan.legs[#plan.legs].to, false, false
-    return cur
-end
--- the time left on OpenMap On Gamepad's route (s), nil on ours
-function Rt.Remaining(c)
-    if not (c and c.engine) then return nil end
-    return Call(c.engine.Travel.Remaining)
-end
-
--- a step's line in yards of its continent ({ { x = , y = }, ... }), as OpenMap On Gamepad draws it;
--- nil: a sea crossing
-function Rt.Geometry(cur, leg)
-    local R = cur.engine and cur.engine.TravelRoute
-    if R and type(R.Geometry) == "function" then return Call(R.Geometry, leg) end
-    if leg.from and leg.to and leg.from.cont == leg.to.cont then
-        return { { x = leg.from.x, y = leg.from.y }, { x = leg.to.x, y = leg.to.y } }
-    end
-    return nil
-end
-
--- cleared: ours in this space, else OpenMap On Gamepad's
-function Rt.Clear(space)
-    if own and own.space == space then DropOwn() return true end
-    if space ~= "world" then return false end
-    local o = Rt.Engine()
-    if o and Call(o.Travel.Active) then Call(o.Travel.Cancel, true) return true end
-    return false
-end
-
--- each second: our own route, there (yd: how far now) -> cleared; its waypoint taken by another -> kept
--- without it
-function Rt.Check(space, yd)
-    if not (own and own.space == space and yd) then return end
-    if yd <= Rt.REACH[space] then
-        DropOwn()
-        if PlaySound and SOUNDKIT and SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON then Call(PlaySound, SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON) end
-    elseif own.waypoint and not OurWaypoint() then
-        own.waypoint = nil
-    end
-end
-function Rt.Own() return own end
 
 -- yards between two points of DungeonNav's plan (0..1), from its world -> plan sum (w2p)
 function Rt.PlanYards(map, ax, ay, bx, by)
@@ -148,4 +52,135 @@ function Rt.PlanYards(map, ax, ay, bx, by)
     if k == 0 then return nil end
     local dx, dy = (ax - bx) * map.w, (ay - by) * map.h
     return math.sqrt(dx * dx + dy * dy) / k
+end
+
+-- you on the way: the nearest point of it (j: the segment), never back past where you were
+local function Project(r, map, x, y)
+    local pts = r.legs[1].points
+    local best, bj, bx, by = math.huge, r.progress or 1, nil, nil
+    for j = r.progress or 1, #pts - 1 do
+        local a, b = pts[j], pts[j + 1]
+        local dx, dy = (b.x - a.x) * map.w, (b.y - a.y) * map.h
+        local len2 = dx * dx + dy * dy
+        local t = len2 > 0 and (((x - a.x) * map.w) * dx + ((y - a.y) * map.h) * dy) / len2 or 0
+        t = math.max(0, math.min(1, t))
+        local px, py = a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)
+        local d = Rt.PlanYards(map, x, y, px, py) or 0
+        if d < best then best, bj, bx, by = d, j, px, py end
+    end
+    r.progress = bj
+    r.proj = { j = bj, x = bx or x, y = by or y }
+    return best
+end
+
+-- each second while DungeonNav's plan is on the card (here: { x, y (0..1), f (floor) }, or nil): there ->
+-- cleared; far off the way -> planned again. The yards left, or nil.
+function Rt.PlanTick(map, id, here, now)
+    local r = dungeon
+    if not (r and r.goal.id == id and here and map) then return nil end
+    local g = r.goal
+    local left = Rt.PlanYards(map, here.x, here.y, g.x, g.y)
+    if left and left <= Rt.REACH and (here.f == nil or g.f == nil or here.f == g.f) then
+        dungeon = nil
+        if PlaySound then Call(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175, "Master") end
+        return nil
+    end
+    local off = Project(r, map, here.x, here.y)
+    if off > Rt.OFF and (now or 0) - (r.at or 0) >= Rt.REPLAN_GAP then
+        r.legs, r.progress, r.proj, r.at = Way(map, id, here, g), nil, nil, now or 0
+        Project(r, map, here.x, here.y)
+    end
+    -- (the way left, along it)
+    local pts, p = r.legs[1].points, r.proj
+    if not p then return left end
+    local yd = Rt.PlanYards(map, p.x, p.y, pts[p.j + 1].x, pts[p.j + 1].y) or 0
+    for k = p.j + 1, #pts - 1 do yd = yd + (Rt.PlanYards(map, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) or 0) end
+    return yd
+end
+
+---------------------------------------------------------------------------
+-- Set, clear, read
+---------------------------------------------------------------------------
+-- A route to `goal`: { space = "world", cont, x, y (yards), map, mx, my (on a map), name } or
+-- { space = "plan", id (the instance), x, y (0..1 on DungeonNav's plan), f (its floor), name } with
+-- `ctx` = { map = DungeonNav's plan, here = you on it }. True: set.
+function Rt.Go(goal, ctx)
+    if not goal then return false end
+    if goal.space == "world" then
+        local T = ns.Travel
+        return T and T.Go(goal) or false
+    end
+    if not (ctx and ctx.map and ctx.here) then return false end
+    dungeon = { goal = goal, legs = Way(ctx.map, goal.id, ctx.here, goal), at = ctx.now or 0 }
+    Project(dungeon, ctx.map, ctx.here.x, ctx.here.y)
+    return true
+end
+
+-- the route drawn in this space (id: the dungeon shown), in one table filled again each frame:
+-- { legs, index, proj, goal, world (its points in world yards; else 0..1 of the plan) }
+local cur = {}
+function Rt.Current(space, id)
+    if space == "plan" then
+        local r = dungeon
+        if not (r and r.goal.id == id) then return nil end
+        cur.plan, cur.legs, cur.index, cur.proj, cur.goal, cur.world = r, r.legs, 1, r.proj, r.goal, false
+        return cur
+    end
+    if space ~= "world" then return nil end
+    local T = ns.Travel
+    if not (T and T.Active()) then return nil end
+    local plan, index, proj, goal = T.Live()
+    if not (type(plan) == "table" and #plan.legs > 0) then return nil end
+    cur.plan, cur.legs, cur.index, cur.proj, cur.world = plan, plan.legs, index or 1, proj, true
+    cur.goal = goal or plan.legs[#plan.legs].to
+    return cur
+end
+function Rt.Remaining(c)
+    if not (c and c.world and ns.Travel) then return nil end
+    return ns.Travel.Remaining()
+end
+function Rt.GoalName(c)
+    local g = c and c.goal
+    if not g then return nil end
+    if c.world and ns.Travel then return ns.Travel.GoalName(g) end
+    return g.name
+end
+
+-- a step's line ({ { x = , y = }, ... }: world yards of its continent, or 0..1 of the plan); nil: a sea
+-- crossing (OpenMap On Gamepad's Route.Geometry: a walk's line, a flight's real paths, else straight)
+function Rt.Geometry(leg)
+    if leg.geom ~= nil then return leg.geom or nil end
+    local geom = false
+    if leg.kind == "walk" and leg.points and #leg.points >= 2 then
+        geom = leg.points
+    elseif leg.kind == "flight" and leg.paths then
+        geom = {}
+        for _, path in ipairs(leg.paths) do
+            local p = path[5]
+            if type(p) == "table" then
+                for k = 1, #p - 1, 2 do
+                    local last = geom[#geom]
+                    if not (last and last.x == p[k] and last.y == p[k + 1]) then geom[#geom + 1] = { x = p[k], y = p[k + 1] } end
+                end
+            end
+        end
+        if #geom < 2 then geom = false end
+    end
+    if not geom and leg.from and leg.to and leg.from.cont == leg.to.cont then
+        geom = { { x = leg.from.x, y = leg.from.y }, { x = leg.to.x, y = leg.to.y } }
+    end
+    -- (a walk's line changes when the walking grid refines it: not kept)
+    if leg.kind ~= "walk" then leg.geom = geom end
+    return geom or nil
+end
+
+function Rt.Clear(space)
+    if space == "plan" then
+        local was = dungeon ~= nil
+        dungeon = nil
+        return was
+    end
+    local T = ns.Travel
+    if T and T.Active() then T.Cancel() return true end
+    return false
 end

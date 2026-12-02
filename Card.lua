@@ -920,8 +920,7 @@ end
 -- keeps them up while its map is on the card (its local lending hook). Read again each second
 local omHas = {}
 local NO_QUESTS = {}
--- (omgp_journey: OpenMap On Gamepad's route, drawn by it on OpenMap's map)
-local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group", "omgp_journey" }
+local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group" }
 local function ReadOMKinds()
     local om = rawget(_G, "OpenMapAPI")
     for _, k in ipairs(OM_KINDS) do
@@ -1080,8 +1079,8 @@ end
 -- The route to here (Route.lua), drawn on the card: its lines on the art in art pixels (they move
 -- and scale with it: set again only when the route or the map changes), the stretch from you to
 -- the way each frame, a dot where a step starts, the destination. Outdoors on the zone's art or
--- OpenMap's map (OpenMap's map shows OpenMap On Gamepad's route itself: ours left out), in a dungeon
--- on DungeonNav's plan. Set by a right-click, or R3 on the pad's reticle; again on it clears it.
+-- OpenMap's map, in a dungeon on DungeonNav's plan (whose corridors are learned here as you walk them:
+-- Travel/Corridors.lua). Set by a right-click, or R3 on the pad's reticle; again on it clears it.
 ---------------------------------------------------------------------------
 route.LINE = { edge = 3.4, core = 1.8, dark = { 0.12, 0.08, 0.03 } }   -- px (OpenMap On Gamepad's look)
 route.GOAL_HIT = 16                  -- px: a click this near the destination clears it
@@ -1159,51 +1158,44 @@ function route.Head(i, p, q, c)
     end
 end
 
--- the route's lines, stops and destination, on the art shown (art px; the stops and destination 0..1)
+-- the route's lines, stops and destination, on the art shown (art px; the stops and destination 0..1):
+-- outdoors its points in world yards (the zone's sum: P.ToMap), on DungeonNav's plan already 0..1
 function route.Build(cur, space)
     route.n = 0
     wipe(route.stopAt)
     route.goalU, route.goalV, route.next, route.headC = nil, nil, nil, nil
     local COLORS = ns.Route.COLORS
-    if cur.straight then
-        local g = cur.goal
-        if space == "plan" then route.goalU, route.goalV = g.x, g.y
-        else route.goalU, route.goalV = P.ToMap(route.f, g.x, g.y) end
-        route.next, route.headC = { route.goalU * artW, route.goalV * artH }, COLORS.walk
-        route.straight = true
-    else
-        route.straight = false
-        local f, cont = route.f, route.cont
-        for i = cur.index, #cur.legs do
-            local leg = cur.legs[i]
-            local geom = leg.from and leg.from.cont == cont and ns.Route.Geometry(cur, leg) or nil
-            local c = COLORS[leg.kind] or COLORS.walk
-            if geom and #geom >= 2 then
-                local start = 1
-                if i == cur.index and leg.kind == "walk" then
-                    -- (from where you are on it: the part walked is gone)
-                    local j = cur.proj and cur.proj.j
-                    if j and j < #geom then start = j + 1 end
-                end
-                local pts = {}
-                for k = start, #geom do
-                    local u, v = P.ToMap(f, geom[k].x, geom[k].y)
-                    pts[#pts + 1] = { u * artW, v * artH }
-                end
-                if i == cur.index and leg.kind == "walk" then route.next, route.headC = pts[1], c end
-                pts = P.Thin(pts, 2)
-                for k = 2, #pts do route.Seg(pts[k - 1], pts[k], c) end
+    local f, cont, world = route.f, route.cont, cur.world
+    local function Map(x, y) if world then return P.ToMap(f, x, y) end return x, y end
+    for i = cur.index, #cur.legs do
+        local leg = cur.legs[i]
+        local geom = (not world or (leg.from and leg.from.cont == cont)) and ns.Route.Geometry(leg) or nil
+        local c = COLORS[leg.kind] or COLORS.walk
+        if geom and #geom >= 2 then
+            local start = 1
+            if i == cur.index and leg.kind == "walk" then
+                -- (from where you are on it: the part walked is gone)
+                local j = cur.proj and cur.proj.j
+                if j and j < #geom then start = j + 1 end
             end
-            -- (a dot where the next step starts, in its colour)
-            local to = leg.to
-            if i < #cur.legs and to and to.cont == cont then
-                local u, v = P.ToMap(f, to.x, to.y)
-                route.stopAt[#route.stopAt + 1] = { u, v, COLORS[cur.legs[i + 1].kind] or COLORS.walk }
+            local pts = {}
+            for k = start, #geom do
+                local u, v = Map(geom[k].x, geom[k].y)
+                pts[#pts + 1] = { u * artW, v * artH }
             end
+            if i == cur.index and leg.kind == "walk" then route.next, route.headC = pts[1], c end
+            pts = P.Thin(pts, 2)
+            for k = 2, #pts do route.Seg(pts[k - 1], pts[k], c) end
         end
-        local g = cur.goal
-        if g and g.cont == cont then route.goalU, route.goalV = P.ToMap(f, g.x, g.y) end
+        -- (a dot where the next step starts, in its colour)
+        local to = leg.to
+        if i < #cur.legs and to and (not world or to.cont == cont) then
+            local u, v = Map(to.x, to.y)
+            route.stopAt[#route.stopAt + 1] = { u, v, COLORS[cur.legs[i + 1].kind] or COLORS.walk }
+        end
     end
+    local g = cur.goal
+    if g and (not world or g.cont == cont) then route.goalU, route.goalV = Map(g.x, g.y) end
     for i = route.n + 1, #route.lines do route.lines[i]:Hide() end
 end
 
@@ -1224,19 +1216,6 @@ function route.Draw(px, py)
     local space = route.Space()
     local cur = space and ns.Route.Current(space, plan.id) or nil
     route.cur, route.space = cur, space
-    -- (OpenMap's map on the card draws OpenMap On Gamepad's route itself)
-    if cur and cur.engine and omHas.omgp_journey then
-        -- (still found by a click or the reticle, and named)
-        route.Hide()
-        local g = cur.goal
-        route.goalU, route.goalV = nil, nil
-        if g and g.cont == route.cont and route.f then
-            route.goalU, route.goalV = P.ToMap(route.f, g.x, g.y)
-            local vx, vy = At(route.goalU, route.goalV)
-            Near(vx, vy, route.label)
-        end
-        return
-    end
     if not cur then route.goalU = nil route.Hide() return end
     route.shown = true
     local sig, j = route.sig, cur.proj and cur.proj.j
@@ -1252,13 +1231,14 @@ function route.Draw(px, py)
         route.vS = vS
         for i = 1, route.n do local l = route.lines[i] l:SetThickness(l.w / vS) end
     end
-    -- from you to the way: to where you are on the walk, then on to it; straight: to the destination
-    -- (two points kept: nothing made per frame)
+    -- from you to the way: to where you are on the walk, then on to it (two points kept: nothing made
+    -- per frame)
     local you, onIt = px and route.youAt or nil, nil
     if you then you[1], you[2] = px * artW, py * artH end
     local p = cur.proj
-    if you and p and not cur.straight and route.next and p.x and route.f then
-        local u, v = P.ToMap(route.f, p.x, p.y)
+    if you and p and route.next and p.x and (not cur.world or route.f) then
+        local u, v = p.x, p.y
+        if cur.world then u, v = P.ToMap(route.f, p.x, p.y) end
         onIt = route.onAt
         onIt[1], onIt[2] = u * artW, v * artH
     end
@@ -1269,7 +1249,7 @@ function route.Draw(px, py)
     else
         route.Head(1, nil) route.Head(2, nil)
     end
-    -- the stops, the destination (the game's own waypoint marks ours without OpenMap On Gamepad)
+    -- the stops, the destination
     for i, s in ipairs(route.stopAt) do
         local t = Take(route.stops, i, marks, "ARTWORK", 6)
         if t.look ~= LOOKS.stop then Look(t, LOOKS.stop) end
@@ -1279,39 +1259,44 @@ function route.Draw(px, py)
     HideFrom(route.stops, #route.stopAt + 1)
     if route.goalU then
         local vx, vy = At(route.goalU, route.goalV)
-        if cur.waypoint then route.goal:Hide() else Mark(route.goal, vx, vy) end
+        Mark(route.goal, vx, vy)
         Near(vx, vy, route.label)
     else
         route.goal:Hide()
     end
 end
 
--- each second: the destination's words (its name, the time or the way left), our own route's end
+-- each second: the destination's words (its name, the time or the way left); on DungeonNav's plan the
+-- way followed (Route.PlanTick: there, or planned again off it)
 function route.Second()
     local cur, space = route.cur, route.space
     if not cur then route.label = nil return end
-    local name = cur.goal and (cur.goal.name or cur.goal.title)
-    if not name and cur.engine then name = Call(cur.engine.Travel.GoalName, cur.goal) end
-    local px, py = You()
     local yd
-    if cur.straight and px and route.goalU then
-        if space == "plan" then
-            yd = ns.Route.PlanYards(plan.map, px, py, route.goalU, route.goalV)
-        elseif route.f then
-            local x, y = P.ToWorld(route.f, px, py)
-            yd = math.sqrt((x - cur.goal.x) ^ 2 + (y - cur.goal.y) ^ 2)
-        end
-        ns.Route.Check(space, yd)
+    if space == "plan" then
+        local u, v, f = route.Here()
+        yd = ns.Route.PlanTick(plan.map, plan.id, u and { x = u, y = v, f = f } or nil, clock)
+        route.dirty = true
     end
     local remaining = ns.Route.Remaining(cur)
     local left = remaining and P.Clock(remaining) or yd and P.Yards(yd)
-    name = name or "Destination"
+    local name = ns.Route.GoalName(cur) or "Destination"
     route.label = left and name .. "  \194\183  " .. left or name
-    -- (OpenMap's map on the card: OpenMap On Gamepad's own drawing there kept up with you)
-    if cur.engine and omHas.omgp_journey then
-        local R, q = cur.engine.TravelRoute, cur.proj
-        if R and q then Call(R.Show, cur.plan, cur.index, { j = q.j, x = q.x, y = q.y, px = q.px, py = q.py }, remaining) end
-    end
+end
+
+-- you on DungeonNav's plan: 0..1, your floor (nil: no fresh fix)
+function route.Here()
+    local ok, u, v, f = pcall(PlanPos)
+    if ok and u then return u, v, f or plan.level or 1 end
+end
+-- four times a second while the plan is on the card: where you walk, learned (Travel/Corridors.lua)
+function route.Learn()
+    local C, map = ns.Corridors, plan.map
+    if not (C and map and source == "dungeonnav") then return end
+    local loc = rawget(_G, "DungeonNavLocator")
+    local _, _, _, _, age = Call(loc and loc.Get)
+    if not (age and age <= 0.6) then return end
+    local u, v, f = route.Here()
+    if u then C.Learn(map, plan.id, u * map.w, v * map.h, f) end
 end
 
 -- A right-click or R3 at (vx, vy) on the view: on the destination, cleared; on a mark, a route to
@@ -1331,14 +1316,28 @@ function route.At(vx, vy)
     if route.hit and route.hitX and route.hit ~= route.label then vx, vy, name = route.hitX, route.hitY, route.hit end
     local u, v = (vx - vL) / (artW * vS), (vy - vT) / (artH * vS)
     local goal
+    local ctx
     if space == "plan" then
-        goal = { space = "plan", id = plan.id, x = u, y = v, name = name }
+        -- (its floor: the one shown, if a room of it is there; else a room's there; else the one shown)
+        local shown, f = plan.level or 1, nil
+        local C = ns.Corridors
+        local rooms = C and C.Rooms(plan.map)
+        if rooms then
+            local size = C.CELL * C.Scale(plan.map)
+            local gx, gy = math.floor(u * plan.map.w / size), math.floor(v * plan.map.h / size)
+            if rooms.cells[C.Key(shown, gx, gy)] then f = shown end
+            for k = 1, #(plan.map.levels or {}) do if not f and rooms.cells[C.Key(k, gx, gy)] then f = k end end
+        end
+        goal = { space = "plan", id = plan.id, x = u, y = v, f = f or shown, name = name }
+        local hu, hv, hf = route.Here()
+        if not hu then return end                      -- (you aren't found on the plan yet)
+        ctx = { map = plan.map, here = { x = hu, y = hv, f = hf }, now = clock }
     else
         local x, y = P.ToWorld(route.f, u, v)
         goal = { space = "world", cont = route.cont, x = x, y = y, name = name }
         if u >= 0 and u <= 1 and v >= 0 and v <= 1 then goal.map, goal.mx, goal.my = mapID, u, v end
     end
-    if ns.Route.Go(goal) then route.dirty = true route.label = name end
+    if ns.Route.Go(goal, ctx) then route.dirty = true route.label = name end
 end
 -- the pad's reticle on its destination (R3 clears it)
 function route.OnGoal()
@@ -1974,6 +1973,8 @@ local function Tick(_, dt)
     -- (the pad on the card: the reticle and the zoom on the sticks; off: the reticle back in the middle
     -- next time)
     if PadOn() then route.Move(dt) else route.rx = nil end
+    route.learnWait = (route.learnWait or 0) + dt
+    if route.learnWait > 0.25 then route.learnWait = 0 route.Learn() end
     -- (a lent map, free again: borrowed back)
     lendWait = lendWait + dt
     if lendWait > 0.25 then
@@ -2320,9 +2321,8 @@ events:SetScript("OnEvent", function(_, event, name)
         db = FloatingMapDB
     elseif event == "PLAYER_LOGIN" then
         Focus.Hook()
-        -- (OpenMap On Gamepad's route changed: drawn again)
-        local o = rawget(_G, "OpenMapOnGamepad")
-        if type(o) == "table" and type(o.On) == "function" then pcall(o.On, "TRAVEL", function() route.dirty = true end) end
+        -- (the route changed: drawn again)
+        if ns.Travel then ns.Travel.onChange = function() route.dirty = true end end
         if db.shown then API.Show() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         if route.sticks then route.sticks:Hide() end     -- (the sticks back to the game for the fight)

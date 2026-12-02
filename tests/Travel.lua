@@ -1,0 +1,164 @@
+-- lua5.1 tests/Travel.lua (from the addon's folder): the route engine of its own, on its real data.
+-- The planner along Elwynn's and Redridge's roads; the flight paths learned (ours and OpenMap's) in its
+-- network; the guide: started, the game's waypoint set and tracked, kept per character, planned again
+-- off the route, done there; flight masters' paths learned; the dungeon corridors' stairs.
+local n = 0
+local function check(ok, what) n = n + 1 assert(ok, what) end
+
+-- the game, mocked: one zone (Elwynn-like) laid over the world, you on it
+local frames = {}
+_G.CreateFrame = function()
+    local f = { scripts = {}, shown = true, events = {} }
+    function f:SetScript(k, fn) self.scripts[k] = fn end
+    function f:Show() self.shown = true end
+    function f:Hide() self.shown = false end
+    function f:RegisterEvent(e) self.events[e] = true end
+    frames[#frames + 1] = f
+    return f
+end
+local now = 100
+_G.GetTime = function() return now end
+_G.C_Timer = { After = function(_, fn) fn() end }
+_G.InCombatLockdown = function() return false end
+_G.UnitOnTaxi = function() return false end
+_G.UnitFactionGroup = function() return "Alliance" end
+_G.UnitLevel = function() return 30 end
+_G.UnitClass = function() return "Warrior", "WARRIOR" end
+_G.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+_G.CreateVector2D = function(x, y) return { x, y, GetXY = function(self) return self[1], self[2] end } end
+-- the zone: world x = -8000 - 4000 my, y = 1000 - 4000 mx
+local function World(mx, my) return -8000 - 4000 * my, 1000 - 4000 * mx end
+local function MapOf(x, y) return (1000 - y) / 4000, (-8000 - x) / 4000 end
+local you = { MapOf(-9464, 62) }                           -- (Goldshire)
+local waypoint, tracked
+_G.C_Map = {
+    GetBestMapForUnit = function() return 1429 end,
+    GetPlayerMapPosition = function() return CreateVector2D(you[1], you[2]) end,
+    GetWorldPosFromMapPos = function(_, p) local x, y = World(p[1], p[2]) return 0, CreateVector2D(x, y) end,
+    GetMapPosFromWorldPos = function(_, p) local mx, my = MapOf(p[1], p[2]) return 1429, CreateVector2D(mx, my) end,
+    GetMapInfo = function() return { name = "Elwynn Forest" } end,
+    CanSetUserWaypointOnMap = function() return true end,
+    SetUserWaypoint = function(p) waypoint = p end,
+    GetUserWaypoint = function() return waypoint end,
+    ClearUserWaypoint = function() waypoint = nil end,
+}
+_G.UiMapPoint = { CreateFromCoordinates = function(id, x, y) return { uiMapID = id, position = CreateVector2D(x, y) } end }
+_G.C_SuperTrack = { SetSuperTrackedUserWaypoint = function(on) tracked = on end }
+-- (Lua 5.1 has no bit library: the game's, enough for the factions)
+_G.bit = { band = function(a, b) local r, k = 0, 1 while a > 0 and b > 0 do if a % 2 == 1 and b % 2 == 1 then r = r + k end a, b, k = math.floor(a / 2), math.floor(b / 2), k * 2 end return r end }
+
+local ns, guideFrom = {}, nil
+for _, f in ipairs({ "Pure.lua", "Travel/Data/Flights.lua", "Travel/Data/Transports.lua", "Travel/Data/Passages.lua",
+    "Travel/Data/Roads.lua", "Travel/Graph.lua", "Travel/Roads.lua", "Travel/Nav.lua", "Travel/Planner.lua",
+    "Travel/Guide.lua", "Travel/Corridors.lua" }) do
+    if f == "Travel/Guide.lua" then guideFrom = #frames + 1 end
+    assert(loadfile(f))("FloatingMap", ns)
+end
+local G, Pl, T, C = ns.TravelGraph, ns.TravelPlanner, ns.Travel, ns.Corridors
+local events
+for _, f in ipairs(frames) do if f.events.PLAYER_LOGIN then events = f end end
+local ticker = frames[guideFrom]                          -- (the guide's first frame: its second's tick)
+
+---------------------------------------------------------------------------
+-- The planner, on the roads
+---------------------------------------------------------------------------
+local here = Pl.PlayerPoint()
+check(here and here.cont == 0 and math.abs(here.x + 9464) < 0.01, "you, in the world")
+local lakeshire = { cont = 0, x = -9429, y = -2231 }
+local plan = Pl.Find({ cont = 0, x = here.x, y = here.y }, { cont = 0, x = lakeshire.x, y = lakeshire.y })
+check(plan and #plan.legs >= 1, "a route from Goldshire to Lakeshire")
+local walk = plan.legs[1]
+check(walk.kind == "walk" and #walk.points > 10, "a walk along the roads: " .. #walk.points .. " points")
+check(plan.secs > 2300 / 14 and plan.secs < 3500 / 7 * 1.3, "its time about right: " .. math.floor(plan.secs) .. " s")
+check(plan.roads == true, "the roads followed")
+
+---------------------------------------------------------------------------
+-- The flight network: the paths learned, ours and OpenMap's
+---------------------------------------------------------------------------
+FloatingMapCharDB = {}
+check(G.Build().known == 0, "nothing learned yet: no flight lands")
+FloatingMapCharDB.flightsKnown = { ["Stormwind, Elwynn"] = true }
+_G.OpenMap = { GetModule = function() return { char = { flightsKnown = { ["Lakeshire, Redridge"] = true } }, db = {} } end }
+local g = G.Build()
+check(g.known == 2 and g.nodes.f2.known and g.nodes.f5.known, "ours and OpenMap's both count: Stormwind, Lakeshire")
+local fly = Pl.Find({ cont = 0, x = -8840, y = 470 }, { cont = 0, x = -9430, y = -2225 })
+local kinds = {}
+for _, leg in ipairs(fly.legs) do kinds[#kinds + 1] = leg.kind end
+check(table.concat(kinds, " "):find("flight"), "Stormwind to Lakeshire: a flight: " .. table.concat(kinds, " "))
+_G.OpenMap = nil
+FloatingMapCharDB.flightsKnown = nil
+-- a flight master's map opens: its learned paths kept for this character
+_G.NumTaxiNodes = function() return 3 end
+local NODES = { { "Stormwind, Elwynn", "CURRENT" }, { "Sentinel Hill, Westfall", "REACHABLE" }, { "Darkshire, Duskwood", "NONE" } }
+_G.TaxiNodeName = function(i) return NODES[i][1] end
+_G.TaxiNodeGetType = function(i) return NODES[i][2] end
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+events.scripts.OnEvent(events, "TAXIMAP_OPENED")
+local known = FloatingMapCharDB.flightsKnown
+check(known["Stormwind, Elwynn"] and known["Sentinel Hill, Westfall"] and not known["Darkshire, Duskwood"], "learned at a flight master")
+FloatingMapCharDB.flightsKnown = nil
+
+---------------------------------------------------------------------------
+-- The guide
+---------------------------------------------------------------------------
+local changes = 0
+T.onChange = function() changes = changes + 1 end
+local ok = T.Go({ cont = 0, x = lakeshire.x, y = lakeshire.y, name = "Lakeshire" })
+check(ok and T.Active(), "started")
+local p, index, proj, goal = T.Live()
+check(index == 1 and goal.name == "Lakeshire" and changes > 0, "its plan, its first step, the card told")
+check(waypoint and waypoint.uiMapID == 1429 and tracked == true, "the game's waypoint set and tracked")
+local wx, wy = waypoint.position:GetXY()
+local ax, ay = World(wx, wy)
+check(math.sqrt((ax - here.x) ^ 2 + (ay - here.y) ^ 2) < 260, "a walk: the waypoint ahead on the road, not at the end")
+check(FloatingMapCharDB.route and FloatingMapCharDB.route.name == "Lakeshire", "kept for this character")
+check(T.Remaining() > 0 and T.GoalName(goal) == "Lakeshire", "its time left, its name")
+-- a second: where you are on the walk
+ticker.scripts.OnUpdate(ticker, 1)
+_, _, proj = T.Live()
+check(proj and proj.j >= 1 and proj.dist < 150, "you on its line")
+-- off the route for 3 s: planned again from there
+local before = T.Live()
+you[1], you[2] = MapOf(-9900, -400)
+for _ = 1, 4 do now = now + 11 ticker.scripts.OnUpdate(ticker, 1) end
+check(T.Active() and T.Live() ~= before, "off the route: planned again")
+-- there: done, the waypoint gone, nothing kept
+you[1], you[2] = MapOf(lakeshire.x + 5, lakeshire.y)
+ticker.scripts.OnUpdate(ticker, 1)
+check(not T.Active() and waypoint == nil and FloatingMapCharDB.route == nil, "there: done, the waypoint cleared")
+-- already there: nothing to do
+check(select(2, T.Go({ cont = 0, x = lakeshire.x, y = lakeshire.y })) == "here", "already there: no route")
+-- after a /reload: the destination kept is planned again
+you[1], you[2] = MapOf(-9464, 62)
+FloatingMapCharDB = { route = { cont = 0, x = lakeshire.x, y = lakeshire.y, name = "Lakeshire" } }
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+check(T.Active() and select(4, T.Live()).name == "Lakeshire", "after a reload: on its way again")
+T.Cancel()
+check(not T.Active() and FloatingMapCharDB.route == nil, "cancelled: nothing kept")
+
+---------------------------------------------------------------------------
+-- The dungeon corridors: stairs learned between floors, a way across floors through them
+---------------------------------------------------------------------------
+local map = { w = 400, h = 200, w2p = { 2, 0, 0, 0, 2, 0 }, levels = { {}, {} }, groups = {} }
+local db = {}
+-- floor 1: along the top; stairs at its right end up to floor 2; floor 2: back left along the top
+for x = 20, 380, 4 do C.Learn(map, 9, x, 20, 1, db) end
+C.Learn(map, 9, 382, 22, 2, db)
+for x = 380, 20, -4 do C.Learn(map, 9, x, 20, 2, db) end
+local stairs = 0
+for _ in pairs(db.corridors[9].stairs) do stairs = stairs + 1 end
+check(stairs == 2, "stairs learned, both ways")
+local way = C.Find(map, 9, { x = 20, y = 20, f = 1 }, { x = 30, y = 20, f = 2 }, db)
+local far = 0
+for _, q in ipairs(way) do if q[1] > far then far = q[1] end end
+check(way[1][3] == 1 and way[#way][3] == 2 and far > 370, "to the floor above: by the stairs at the far end")
+C.Forget()
+-- a jump (a lost fix) isn't joined
+local db2 = {}
+C.Learn(map, 9, 20, 20, 1, db2)
+C.Learn(map, 9, 200, 20, 1, db2)
+local cells = 0
+for _ in pairs(db2.corridors[9].cells) do cells = cells + 1 end
+check(cells == 2, "two fixes far apart: not joined")
+
+io.write(("FloatingMap travel: %d checks ok\n"):format(n))

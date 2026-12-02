@@ -1,5 +1,5 @@
 -- lua5.1 tests/Route.lua (from the addon's folder): the route to here. Its sums; a right-click setting
--- one (our own: a straight line and the game's waypoint), on a mark its name, on the destination clearing
+-- one (drawn step by step), on a mark its name, on the destination clearing
 -- it; OpenMap On Gamepad's route drawn on the card, step by step, left to OpenMap's map when that draws
 -- it; the pad: the left stick moving the reticle (the map sliding at an edge), the right one zooming
 -- round it, R3 setting and clearing, the sticks given back in a fight; DungeonNav's plan: a straight
@@ -154,7 +154,27 @@ local instance
 _G.IsInInstance = function() if instance then return true, "party" end return false, "none" end
 _G.GetInstanceInfo = function() return "Stormwind Stockade", instance and "party" or "none", 1, "Normal", 5, 0, false, instance end
 
+-- the planner and guide (Travel/, tested in tests/Travel.lua), stood in for: a walk then a flight
+local T = { went = {}, cancels = 0 }
+function T.Go(goal) T.went[#T.went + 1] = goal
+    local plan = { legs = {
+        { kind = "walk", from = { cont = 0, x = World(0.5, 0.5)[1], y = World(0.5, 0.5)[2] }, to = { cont = 0, x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] },
+          points = { { x = World(0.5, 0.5)[1], y = World(0.5, 0.5)[2] }, { x = World(0.55, 0.52)[1], y = World(0.55, 0.52)[2] }, { x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] } } },
+        { kind = "flight", from = { cont = 0, x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] }, to = { cont = 0, x = goal.x, y = goal.y } },
+    } }
+    T.state = { plan = plan, index = 1, goal = { cont = 0, x = goal.x, y = goal.y, name = goal.name } }
+    if T.onChange then T.onChange() end
+    return true
+end
+function T.Active() return T.state ~= nil end
+function T.Live() local s = T.state return s.plan, s.index, s.proj, s.goal end
+function T.Cancel() T.cancels = T.cancels + 1 T.state = nil end
+function T.Remaining() return 200 end
+function T.GoalName(g) return g.name or "Destination in Hillsbrad" end
+ns.Travel = T
+
 assert(loadfile("MimezuPad.lua"))("FloatingMap", ns)
+assert(loadfile("Travel/Corridors.lua"))("FloatingMap", ns)
 assert(loadfile("Route.lua"))("FloatingMap", ns)
 assert(loadfile("Card.lua"))("FloatingMap", ns)
 local events
@@ -162,6 +182,7 @@ for _, fr in ipairs(frames) do if fr.scripts.OnEvent then events = fr end end
 FloatingMapDB = {}
 events.scripts.OnEvent(events, "ADDON_LOADED", "FloatingMap")
 events.scripts.OnEvent(events, "PLAYER_LOGIN")
+check(type(T.onChange) == "function", "the card hears the route change")
 FloatingMap_Toggle()
 local card = FloatingMapCard
 local view
@@ -184,74 +205,20 @@ Tick(70)
 check(FloatingMapAPI.Source() == "blizzard", "Blizzard's art")
 
 ---------------------------------------------------------------------------
--- Our own route (no OpenMap On Gamepad): a straight line from you, the game's waypoint
+-- A right-click: the route there, drawn step by step; on an icon, to it by name; on it, cleared
 ---------------------------------------------------------------------------
 RightClick(375.75, 83.5)                                   -- (0.75, 0.25 of the zone)
 Tick(2)
-local own = ns.Route.Own()
-check(own and own.space == "world", "a right-click: a route")
-near(own.goal.x, World(0.75, 0.25)[1], "to that spot x") near(own.goal.y, World(0.75, 0.25)[2], "y")
-check(waypoint and waypoint.uiMapID == 1424 and tracked == true, "the game's waypoint set and tracked")
-check(Lines() == 2, "one line from you (an edge and a core): " .. Lines())
-local core
-for _, fr in ipairs(frames) do if fr.kind == "Line" and fr.shown and fr.color and fr.color[4] == 0.95 then core = fr end end
-check(core and math.abs(core.x1 - 501) < 1e-6 and math.abs(core.y1 - 334) < 1e-6, "it starts at you (art px)")
-check(math.abs(core.x2 - 751.5) < 1e-6 and math.abs(core.y2 - 167) < 1e-6, "and ends at the spot")
-check(math.abs(core.thick - 1.8 / 0.5) < 1e-6, "as thick on the screen as at zoom 1 (art at half size)")
--- hovered: its name and the way left
-Tick(60)
-cursor[1], cursor[2], mouseOn = 375.75, 83.5, true
-Tick(2)
-mouseOn = false
-local label
-for _, fr in ipairs(frames) do if fr.kind == "FontString" and fr.shown and rawget(fr, "text") then label = label or (fr.text:find("yd") and fr.text) end end
-check(label == "Destination  \194\183  " .. P.Yards(math.sqrt(750 ^ 2 + 500 ^ 2)), "hovered: its words: " .. tostring(label))
--- on the destination again: cleared, the waypoint too
-RightClick(375.75, 83.5)
-Tick(2)
-check(ns.Route.Own() == nil and waypoint == nil and Lines() == 0, "a right-click on it: cleared, the waypoint gone")
--- on a mark: its spot and name
-RightClick(203, 136)                                      -- (3 px off the quest at 0.4, 0.4: 200, 133.6)
-Tick(2)
-own = ns.Route.Own()
-check(own and own.goal.name == "Rats in the Cellar", "on a quest: its name")
-near(own.goal.x, World(0.4, 0.4)[1], "its very spot")
--- you get there: cleared
-you[1], you[2] = 0.4, 0.4
-Tick(70)
-check(ns.Route.Own() == nil and Lines() == 0, "there: cleared")
-you[1], you[2] = 0.5, 0.5
-
----------------------------------------------------------------------------
--- OpenMap On Gamepad's route: planned by it, drawn on the card step by step
----------------------------------------------------------------------------
-local T = { went = {}, cancels = 0 }
-local plan
-function T.Go(goal) T.went[#T.went + 1] = goal
-    plan = { legs = {
-        { kind = "walk", from = { cont = 0, x = World(0.5, 0.5)[1], y = World(0.5, 0.5)[2] }, to = { cont = 0, x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] },
-          points = { { x = World(0.5, 0.5)[1], y = World(0.5, 0.5)[2] }, { x = World(0.55, 0.52)[1], y = World(0.55, 0.52)[2] }, { x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] } } },
-        { kind = "flight", from = { cont = 0, x = World(0.6, 0.5)[1], y = World(0.6, 0.5)[2] }, to = { cont = 0, x = goal.x, y = goal.y } },
-    } }
-    T.state = { plan = plan, index = 1, goal = { cont = 0, x = goal.x, y = goal.y, name = goal.name } }
-    return true
-end
-function T.Active() return T.state ~= nil end
-function T.Live() local s = T.state return s.plan, s.index, s.proj, s.goal end
-function T.Cancel() T.cancels = T.cancels + 1 T.state = nil end
-function T.Remaining() return 200 end
-function T.GoalName() return "Destination in Hillsbrad" end
-local shows = 0
-_G.OpenMapOnGamepad = { db = { options = { travel = true } }, Travel = T,
-    TravelRoute = { Geometry = function(leg) if leg.points then return leg.points end
-        return { { x = leg.from.x, y = leg.from.y }, { x = leg.to.x, y = leg.to.y } } end,
-        Show = function() shows = shows + 1 end } }
-RightClick(450, 250)
-Tick(2)
-check(#T.went == 1 and ns.Route.Own() == nil, "with it: its route, none of ours")
-check(waypoint == nil, "no waypoint of ours (its guide sets the game's)")
+local went = T.went[1]
+check(went and T.Active(), "a right-click: a route")
+near(went.x, World(0.75, 0.25)[1], "to that spot x") near(went.y, World(0.75, 0.25)[2], "y")
+check(went.map == 1424 and math.abs(went.mx - 0.75) < 1e-6, "with its place on the zone (for the waypoint)")
 -- the walk: from you to its first point, then 2 stretches; the flight: 1 stretch; each an edge and a core
 check(Lines() == 2 * 3 + 2, "its steps drawn: " .. Lines())
+local core
+for _, fr in ipairs(frames) do if fr.kind == "Line" and fr.shown and fr.color and fr.color[4] == 0.95 and fr.x1 == 501 then core = fr end end
+check(core and math.abs(core.y1 - 334) < 1e-6, "it starts at you (art px)")
+check(math.abs(core.thick - 1.8 / 0.5) < 1e-6, "as thick on the screen as at zoom 1 (art at half size)")
 local stop, pin
 for _, fr in ipairs(frames) do
     local look = rawget(fr, "look")
@@ -260,21 +227,33 @@ for _, fr in ipairs(frames) do
 end
 check(stop and stop.vertex[1] == 0.95 and stop.vertex[2] == 0.78, "a dot where the flight starts, in its gold")
 check(pin and pin.vertex[1] == 1, "the destination's pin")
--- on the walk: the part behind you gone
-T.state.proj = { j = 2, x = World(0.56, 0.515)[1], y = World(0.56, 0.515)[2], px = 0, py = 0 }
+-- hovered: its name and the time left
+Tick(60)
+cursor[1], cursor[2], mouseOn = 375.75, 83.5, true
+Tick(2)
+mouseOn = false
+local label
+for _, fr in ipairs(frames) do if fr.kind == "FontString" and fr.shown and rawget(fr, "text") then label = label or (fr.text:find("3:20") and fr.text) end end
+check(label == "Destination in Hillsbrad  \194\183  3:20", "hovered: its words: " .. tostring(label))
+-- along the walk: the part behind you gone
+T.state.proj = { j = 2, x = World(0.56, 0.515)[1], y = World(0.56, 0.515)[2] }
 Tick(2)
 check(Lines() == 2 * 2 + 2 * 1, "you along the walk: you to it, it to its end, the flight: " .. Lines())
--- the next step: the walk done
 T.state.index, T.state.proj = 2, nil
 Tick(2)
 check(Lines() == 2, "on the flight: its line only: " .. Lines())
--- on the destination: cleared through it
-local gx, gy = 0, 0
-for _, fr in ipairs(frames) do if fr == pin then gx, gy = fr.points[1][4], -fr.points[1][5] end end
-RightClick(gx, gy)
+-- on the destination again: cleared
+RightClick(375.75, 83.5)
 Tick(2)
-check(T.cancels == 1 and Lines() == 0, "a right-click on its destination: cancelled")
--- OpenMap's map on the card drawing it itself: ours left out, its own kept up with you each second
+check(T.cancels == 1 and not T.Active() and Lines() == 0, "a right-click on it: cleared")
+-- on a mark: its spot and name
+RightClick(203, 136)                                      -- (3 px off the quest at 0.4, 0.4: 200, 133.6)
+Tick(2)
+check(T.went[2].name == "Rats in the Cellar", "on a quest: its name")
+near(T.went[2].x, World(0.4, 0.4)[1], "its very spot")
+T.Cancel()
+Tick(2)
+-- OpenMap's map on the card: ours over it
 local om = {}
 _G.OpenMapAPI = om
 function om.WorldFromMap(_, a, b) return 0.2 + 0.1 * a, 0.3 + 0.1 * b end
@@ -283,18 +262,14 @@ function om.IsLent() return om.lent end
 function om.LendArt(fr) om.lent = true om.view = fr return 700 end
 function om.LentView() end
 function om.ReturnArt() om.lent = false end
-function om.LentShows(kind) return kind == "omgp_journey" end
+function om.LentShows() return false end
 events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")
-RightClick(450, 250)
-T.state.proj = { j = 1, x = 0, y = 0, px = 0, py = 0 }
-Tick(130)
-check(FloatingMapAPI.Source() == "openmap" and om.lent, "OpenMap's map on the card")
-check(Lines() == 0 and shows > 0, "its route drawn by it, kept up: none of our lines")
-FloatingMapAPI.SetSource("blizzard")
 Tick(70)
-check(Lines() > 0, "Blizzard's art: ours again")
+RightClick(450, 250)
+Tick(2)
+check(FloatingMapAPI.Source() == "openmap" and om.lent and Lines() > 0, "OpenMap's map on the card: the route over it")
 T.Cancel()
-_G.OpenMapOnGamepad = nil
+FloatingMapAPI.SetSource("blizzard")
 _G.OpenMapAPI = nil
 Tick(70)
 
@@ -321,15 +296,16 @@ sticks.scripts.OnGamePadStick(sticks, "Right", 0, 1)
 Tick(30)
 sticks.scripts.OnGamePadStick(sticks, "Right", 0, 0)
 check(FloatingMapDB.zoom > zoom, "the right stick up: zoomed in")
+local before = #T.went
 check(pad:Press("PADRSTICK"), "R3 taken")
 Tick(2)
-check(ns.Route.Own() ~= nil and Lines() == 2, "R3: a route to the reticle")
+check(#T.went == before + 1 and T.Active() and Lines() > 0, "R3: a route to the reticle")
 local legend
 for _, item in ipairs(MimezuPad.LegendItems(pad:InUse(), pad.opts.words())) do if item.key == "PADRSTICK" then legend = item.word end end
 check(legend == "Clear", "R3 in the legend: Clear, on its destination")
 pad:Press("PADRSTICK")
 Tick(2)
-check(ns.Route.Own() == nil, "R3 on it again: cleared")
+check(not T.Active(), "R3 on it again: cleared")
 -- a fight: the sticks back to the game
 events.scripts.OnEvent(events, "PLAYER_REGEN_DISABLED")
 check(not sticks.shown and sticks.parent.shown, "a fight: the sticks given back, the pad frame still there")
@@ -340,12 +316,17 @@ Tick(2)
 check(not reticle.shown, "the pad off: no reticle")
 
 ---------------------------------------------------------------------------
--- DungeonNav's plan: a straight line from you, cleared when you get there
+-- DungeonNav's plan: the way through its corridors, learned as you walk; cleared when you get there
 ---------------------------------------------------------------------------
+-- (a plan 2 px a yard, turned as the Stockade's: plan x = 304.08 - 2 world y, plan y = 394.6 - 2 world x;
+-- one room top left, one bottom right, nothing between them)
 _G.DungeonNavData = { [34] = {
-    name = "Stormwind Stockade", w = 667, h = 531, q = 1, w2p = { 0, -2, 304.08, -2, 0, 394.6 }, cuts = { -13.1 },
+    name = "Stormwind Stockade", w = 667, h = 531, q = 1, w2p = { 0, -2, 304.08, -2, 0, 394.6 },
     levels = { {} },
-    groups = { { z = { -35.5, -26.2 }, box = { 158.5, 55.9, 43.2, 62.3 }, levels = { 1 }, tiles = { { 211720, 158.48, 55.87, 64, 64 } } } },
+    groups = {
+        { z = { -40, -20 }, box = { 100, 50, 120, 120 }, levels = { 1 }, tiles = { { 211720, 100, 50, 64, 64 } } },
+        { z = { -40, -20 }, box = { 450, 350, 120, 120 }, levels = { 1 }, tiles = { { 211710, 450, 350, 64, 64 } } },
+    },
 } }
 local loc = { running = false }
 _G.DungeonNavLocator = loc
@@ -353,24 +334,40 @@ function loc.IsRunning() return loc.running end
 function loc.Start() loc.running = true return true end
 function loc.Stop() loc.running = false end
 function loc.Get() return unpack(loc.fix) end
-loc.fix = { 153.85, 62.29, -30, 1.2, 0.1 }                -- (plan px 179.5, 86.4)
+local function At(px, py) loc.fix = { (394.6 - py) / 2, (304.08 - px) / 2, -30, 1.2, 0.1 } end
+At(160, 110)                                               -- (in the first room)
 instance, zone = 34, nil
-FloatingMapDB.sourceIn = "dungeonnav"
+FloatingMapDB.sourceIn, FloatingMapDB.zoom = "dungeonnav", 1
 events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
 Tick(70)
 check(FloatingMapAPI.Source() == "dungeonnav", "DungeonNav's plan")
-RightClick(300, 200)
-Tick(2)
-own = ns.Route.Own()
-check(own and own.space == "plan" and own.goal.id == 34, "a right-click: a route on the plan")
-check(Lines() == 2, "a straight line from you")
--- you walk there: cleared at 6 yd
-local gpx, gpy = own.goal.x * 667, own.goal.y * 531
-loc.fix = { (394.6 - gpy) / 2 + 1, (304.08 - gpx) / 2, -30, 1.2, 0.1 }   -- (a yard off)
+-- you walk the corridor: right along the top, then down (an L), learned four times a second
+for x = 160, 600, 6 do At(x, 110) Tick(8) end
+for y = 110, 410, 6 do At(600, y) Tick(8) end
+local learned = 0
+for _ in pairs(FloatingMapDB.corridors[34].cells) do learned = learned + 1 end
+check(learned > 100, "the corridor learned: " .. learned .. " cells")
+-- back in the first room, a route to the second: along the corridor walked, not across
+At(160, 110)
 Tick(70)
-check(ns.Route.Own() == nil and Lines() == 0, "there: cleared")
+-- (the plan fills the view's width; you near its top: the view at its top)
+local vS = 501 / 667
+local function V(px, py) return px * vS, py * vS end
+RightClick(V(510, 410))
+Tick(2)
+local cur = ns.Route.Current("plan", 34)
+check(cur and cur.goal.id == 34 and cur.goal.f == 1, "a right-click: a route on the plan")
+local pts = cur.legs[1].points
+local corner = false
+for _, p in ipairs(pts) do if p.x * 667 > 580 and p.y * 531 < 130 then corner = true end end
+check(#pts >= 3 and corner, "it follows the corridor walked, by its corner: " .. #pts .. " points")
+check(Lines() > 2, "drawn: " .. Lines())
+-- you go there: cleared at 6 yd
+At(512, 410)
+Tick(70)
+check(ns.Route.Current("plan", 34) == nil and Lines() == 0, "there: cleared")
 -- out of the dungeon: a plan route never drawn on the zone
-RightClick(300, 200)
+RightClick(V(300, 110))
 instance, zone = nil, 1424
 events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
 Tick(70)
