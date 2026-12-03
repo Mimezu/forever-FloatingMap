@@ -24,6 +24,7 @@ C.JOIN = 15                  -- yd: two fixes this close are joined (farther: a 
 C.WEIGHT = 2                 -- A* weighted: a little less short, much quicker (Blackrock Depths end to end: 0.1 s)
 C.MAX = 60000                -- nodes looked at, at most (past that, e.g. Dire Maul's wings, joined only outside: the straight line)
 local SPAN = 4096            -- (a key: (floor * SPAN + gx) * SPAN + gy)
+local NONE = {}              -- (no stairs from a cell: no table made for each one looked at)
 
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs
 local function Clamp(v, lo, hi) if v < lo then return lo elseif v > hi then return hi end return v end
@@ -282,7 +283,7 @@ function C.Find(map, id, from, to, db, pause)
                 end
             end
             -- (another floor: its learned stairs; else where a room spans both, dearer; else anywhere, dearest)
-            for nk in pairs(s.stairs[k] or {}) do
+            for nk in pairs(s.stairs[k] or NONE) do
                 local nf, nx, ny = Unkey(nk)
                 if not done[nk] then Relax(nk, C.STAIRS, nx, ny, nf) end
             end

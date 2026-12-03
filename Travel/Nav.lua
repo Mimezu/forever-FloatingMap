@@ -600,7 +600,7 @@ local function Search(job)
             if Clear(m, nodes[i], nodes[j]) then break end
             j = j - 1
             steps = steps + 1
-            if steps % 64 == 0 then coroutine.yield() end
+            if steps % 64 == 0 and Spent(job, steps) then coroutine.yield() end
         end
         local c = floor(nodes[j] / 64)
         local x, y = Center(m, floor(c / GY), c % GY)
