@@ -461,17 +461,22 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 pcall(events.RegisterEvent, events, "TAXIMAP_OPENED")
 pcall(events.RegisterEvent, events, "PLAYER_CONTROL_LOST")
+pcall(events.RegisterEvent, events, "ZONE_CHANGED_NEW_AREA")
+-- (after a /reload: the destination kept, planned again from where you are; you not found yet (a
+-- dungeon, a slow load): kept, tried again at the next zone change)
+local function Resume()
+    if state or type(FloatingMapCharDB) ~= "table" then return end
+    local saved = FloatingMapCharDB.route
+    if not Valid(saved) then return end
+    local ok, why = Plan(Copy(saved), true)
+    if not ok and why ~= "unknown" then Save(nil) end
+end
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
         FloatingMapCharDB = type(FloatingMapCharDB) == "table" and FloatingMapCharDB or {}
-        -- (after a /reload: the destination kept, planned again from where you are)
-        local saved = FloatingMapCharDB.route
-        if Valid(saved) and C_Timer then
-            C_Timer.After(RESUME_DELAY, function()
-                if state then return end
-                if not Plan(Copy(saved), true) then Save(nil) end
-            end)
-        end
+        if Valid(FloatingMapCharDB.route) and C_Timer then C_Timer.After(RESUME_DELAY, Resume) end
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        Resume()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if aimPending then Aim() end
     elseif event == "TAXIMAP_OPENED" then

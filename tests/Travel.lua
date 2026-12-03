@@ -141,6 +141,16 @@ events.scripts.OnEvent(events, "PLAYER_LOGIN")
 check(T.Active() and select(4, T.Live()).name == "Lakeshire", "after a reload: on its way again")
 T.Cancel()
 check(not T.Active() and FloatingMapCharDB.route == nil, "cancelled: nothing kept")
+-- after a /reload where you aren't found yet (a dungeon): kept, planned at the next zone change
+local best = C_Map.GetBestMapForUnit
+C_Map.GetBestMapForUnit = function() return nil end
+FloatingMapCharDB = { route = { cont = 0, x = lakeshire.x, y = lakeshire.y, name = "Lakeshire" } }
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+check(not T.Active() and FloatingMapCharDB.route ~= nil, "not found after a reload: the destination kept")
+C_Map.GetBestMapForUnit = best
+events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")
+check(T.Active() and select(4, T.Live()).name == "Lakeshire", "found at the next zone: on its way again")
+T.Cancel()
 
 ---------------------------------------------------------------------------
 -- The dungeon corridors: stairs learned between floors, a way across floors through them
