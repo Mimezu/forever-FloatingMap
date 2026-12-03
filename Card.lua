@@ -1858,6 +1858,15 @@ function route.ZoomBy(k, rx, ry)
     pan.x, pan.y = x, y
 end
 
+-- the sticks taken by their frame: once, out of a fight (the card first opened in one: after it)
+function route.ArmSticks()
+    local sticks = route.sticks
+    if route.sticksArmed or not (sticks and sticks.EnableGamePadStick) or Fighting() then return end
+    route.sticksArmed = true
+    pcall(sticks.EnableGamePadStick, sticks, true)
+    pcall(sticks.SetPropagateKeyboardInput, sticks, false)   -- (the sticks not passed on to the game)
+end
+
 local function BuildPad()
     padFrame = CreateFrame("Frame", nil, card)
     padFrame:SetAllPoints(card)
@@ -1868,13 +1877,12 @@ local function BuildPad()
     local sticks = CreateFrame("Frame", nil, padFrame)
     route.sticks = sticks
     if sticks.EnableGamePadStick then
-        pcall(sticks.EnableGamePadStick, sticks, true)
-        pcall(sticks.SetPropagateKeyboardInput, sticks, false)
         sticks:SetScript("OnGamePadStick", function(_, stick, x, y)
             if stick == "Left" or stick == "Movement" then route.sx, route.sy = x or 0, y or 0
             elseif stick == "Right" or stick == "Camera" then route.zy = y or 0 end
         end)
     end
+    route.ArmSticks()
     sticks:SetScript("OnHide", function() route.sx, route.sy, route.zy = 0, 0, 0 end)
     -- (R3 in the legend: the card's own; the press itself is ours, in own below)
     card.padSwitch = function() end
@@ -2414,7 +2422,8 @@ events:SetScript("OnEvent", function(_, event, name)
         if route.sticks then route.sticks:Hide() end     -- (the sticks back to the game for the fight)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if route.sticks then route.sticks:Show() end
-        paste.Arm()                                      -- (the card first opened in a fight: now)
+        route.ArmSticks()                                -- (the card first opened in a fight: now)
+        paste.Arm()
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
     elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "NEW_WMO_CHUNK" then
