@@ -38,6 +38,7 @@ the title is the dungeon's name; click the gold circle again for the next floor.
 
 - **Right-click** the map: a route there. On an icon: to it, by name. On the destination: cleared.
 - **Pad**: R3 on the reticle, the same.
+- **Ctrl+V** coordinates on the map (`73, 63`, `/way Feralas 73 63`): the same.
 - Outdoors: the quickest way, by roads, your flight paths, boats, zeppelins, the Darnassus portal
   and the Deeprun Tram, with the game's arrow. Planned again if you leave it, kept after a /reload.
 - In a dungeon, on **DungeonNav**'s plan: through its corridors, read from the game's own room

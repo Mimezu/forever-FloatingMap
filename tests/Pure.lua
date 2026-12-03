@@ -133,4 +133,23 @@ eq(P.View(500, 300, 1000, 600, 0.2, 0.5, 0.5, true), 0.1, "free: zoomed out belo
 eq(P.View(500, 300, 1000, 600, 0.2, 0.5, 0.5), 0.5, "the zone's own art: never below filling the box")
 eq(P.View(500, 300, 1000, 600, 12, 0.5, 0.5, true), 6, "free: in further than 4")
 
+-- pasted coordinates: x, y, the words before, the words after
+local function C(t) return table.concat({ tostring(select(1, P.Coords(t))), tostring(select(2, P.Coords(t))),
+    tostring(select(3, P.Coords(t))), tostring(select(4, P.Coords(t))) }, "|") end
+eq(C("73, 63"), "73|63|nil|nil", "a comma and a space")
+eq(C("73 63"), "73|63|nil|nil", "a space")
+eq(C("73.0,63.5"), "73|63.5|nil|nil", "decimals, a comma")
+eq(C("  73,63\n"),"73|63|nil|nil", "a comma alone, a line end")
+eq(C("/way 73 63"), "73|63|nil|nil", "/way")
+eq(C("/way Feralas 73.2 63.9 Writhing Deep"), "73.2|63.9|Feralas|Writhing Deep", "/way with a zone and a name")
+eq(C("/way #1444 73 63"), "73|63|nil|nil", "/way with a map id")
+eq(C("Writhing Deep entrance 73, 63"), "73|63|Writhing Deep entrance|nil", "words first: kept")
+eq(C("73,5 63,2"), "73.5|63.2|nil|nil", "decimal commas")
+eq(C("B2 73 63"), "73|63|B2|nil", "a number in a word: no coordinate")
+eq(C("Room 120 73 63"), "73|63|Room 120|nil", "past 100: not a pair")
+eq(P.Coords("Feralas"), nil, "no numbers: nil")
+eq(P.Coords("73"), nil, "one number: nil")
+eq(P.Coords("73 / 63"), nil, "not side by side: nil")
+eq(P.Coords(nil), nil, "nothing: nil")
+
 print(("FloatingMap pure: %d checks ok"):format(n))

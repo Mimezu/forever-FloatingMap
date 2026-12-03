@@ -1080,26 +1080,29 @@ end
 -- and scale with it: set again only when the route or the map changes), the stretch from you to
 -- the way each frame, a dot where a step starts, the destination. Outdoors on the zone's art or
 -- OpenMap's map, in a dungeon on DungeonNav's plan (whose corridors are learned here as you walk them:
--- Travel/Corridors.lua). Set by a right-click, or R3 on the pad's reticle; again on it clears it.
+-- Travel/Corridors.lua). Set by a right-click, R3 on the pad's reticle, or pasted coordinates (Ctrl+V);
+-- a right-click or R3 on it clears it.
 ---------------------------------------------------------------------------
 route.LINE = { edge = 3.4, core = 1.8, dark = { 0.12, 0.08, 0.03 } }   -- px (OpenMap On Gamepad's look)
 route.GOAL_HIT = 16                  -- px: a click this near the destination clears it
 function route.Pad() return padFrame ~= nil and padFrame:IsShown() end
 
+-- where the game puts (u, v) of map `m` in the world: its continent, { x, y } yards; nil: nowhere
+function route.WorldAt(m, u, v)
+    if not (C_Map.GetWorldPosFromMapPos and CreateVector2D) then return nil end
+    local cont, pos = Call(C_Map.GetWorldPosFromMapPos, m, CreateVector2D(u, v))
+    if not pos then return nil end
+    local x, y = Call(pos.GetXY, pos)
+    if type(x) == "number" and type(y) == "number" then return cont, { x, y } end
+end
 -- the zone in the world (Pure: P.Affine), from where the game puts three of its points; per zone
 function route.Frame()
     if route.fmap ~= mapID then
         route.fmap, route.f, route.cont = mapID, nil, nil
-        if mapID and C_Map.GetWorldPosFromMapPos and CreateVector2D then
-            local function W(u, v)
-                local cont, pos = Call(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(u, v))
-                if not pos then return nil end
-                local x, y = Call(pos.GetXY, pos)
-                if type(x) == "number" and type(y) == "number" then return cont, { x, y } end
-            end
-            local cont, o = W(0, 0)
-            local _, r = W(1, 0)
-            local _, d = W(0, 1)
+        if mapID then
+            local cont, o = route.WorldAt(mapID, 0, 0)
+            local _, r = route.WorldAt(mapID, 1, 0)
+            local _, d = route.WorldAt(mapID, 0, 1)
             route.f = Call(P.Affine, o, r, d)
             route.cont = route.f and cont or nil
         end
@@ -1314,24 +1317,60 @@ function route.At(vx, vy)
     end
     local name
     if route.hit and route.hitX and route.hit ~= route.label then vx, vy, name = route.hitX, route.hitY, route.hit end
-    local u, v = (vx - vL) / (artW * vS), (vy - vT) / (artH * vS)
+    route.To((vx - vL) / (artW * vS), (vy - vT) / (artH * vS), name)
+end
+-- The route to (u, v) of the map shown (0..1), named `name` (nil: the planner names it): a right-click's,
+-- R3's and pasted coordinates'. `other`: a zone's map, not the one shown (pasted "/way Feralas 73 63";
+-- outdoors only). True: set.
+function route.To(u, v, name, other)
+    local space = route.Space()
+    if not (space and artW and vS > 0) then return false end
+    if other == mapID then other = nil end
+    if other and space ~= "world" then return false end
     local goal
     local ctx
-    if space == "plan" then
+    if other then
+        local cont, w = route.WorldAt(other, u, v)
+        if not w then return false end
+        goal = { space = "world", cont = cont, x = w[1], y = w[2], name = name, map = other, mx = u, my = v }
+    elseif space == "plan" then
         -- (its floor: the one shown, if its floor is drawn there; else one drawn there; else the one shown)
         local shown = plan.level or 1
         local C = ns.Corridors
         local f = C and C.FloorAt(plan.map, plan.id, u * plan.map.w, v * plan.map.h, shown)
         goal = { space = "plan", id = plan.id, x = u, y = v, f = f or shown, name = name }
         local hu, hv, hf = route.Here()
-        if not hu then return end                      -- (you aren't found on the plan yet)
+        if not hu then return false end                -- (you aren't found on the plan yet)
         ctx = { map = plan.map, here = { x = hu, y = hv, f = hf }, now = clock }
     else
         local x, y = P.ToWorld(route.f, u, v)
         goal = { space = "world", cont = route.cont, x = x, y = y, name = name }
         if u >= 0 and u <= 1 and v >= 0 and v <= 1 then goal.map, goal.mx, goal.my = mapID, u, v end
     end
-    if ns.Route.Go(goal, ctx) then route.dirty = true route.label = name end
+    if ns.Route.Go(goal, ctx) then route.dirty = true route.label = name return true end
+    return false
+end
+-- a zone's map by its name (pasted "/way Feralas 73 63"), among the maps of the world the shown one is
+-- in; nil: no such zone (then the words are a name)
+function route.ZoneNamed(words)
+    if type(words) ~= "string" or not (mapID and C_Map and C_Map.GetMapInfo) then return nil end
+    local want = words:lower()
+    local info = Call(C_Map.GetMapInfo, mapID)
+    if info and type(info.name) == "string" and info.name:lower() == want then return mapID end
+    if not C_Map.GetMapChildrenInfo then return nil end
+    local top, hops = mapID, 0
+    while info and (info.parentMapID or 0) > 0 and hops < 8 do
+        top, hops = info.parentMapID, hops + 1
+        info = Call(C_Map.GetMapInfo, top)
+    end
+    local best
+    for _, m in ipairs(Call(C_Map.GetMapChildrenInfo, top, nil, true) or {}) do
+        if type(m.name) == "string" and m.name:lower() == want then
+            if m.mapType == 3 then return m.mapID end          -- (a zone first: Enum.UIMapType.Zone)
+            best = best or m.mapID
+        end
+    end
+    return best
 end
 -- the pad's reticle on its destination (R3 clears it)
 function route.OnGoal()
@@ -1873,6 +1912,57 @@ local function BuildPad()
 end
 
 ---------------------------------------------------------------------------
+-- Pasted coordinates: Ctrl+V on the card ("73, 63", "/way Feralas 73 63 Writhing Deep") sets the route
+-- there, as a right-click or R3 on that spot (route.To). The keyboard's Ctrl, pressed with the mouse
+-- on the card or the pad on it, focuses a hidden edit box until Ctrl is let go, so the V lands in it.
+-- Nothing else of the keyboard is taken: the key frame passes every key on (set before its keyboard
+-- is enabled, out of combat only), and a fight takes nothing at all.
+---------------------------------------------------------------------------
+local paste = {}
+function paste.Take(text)
+    local x, y, before, after = P.Coords(text)
+    if not x then print("|cfff5cc6bFloating Map|r no coordinates") return false end
+    local zone = before and route.ZoneNamed(before)
+    if route.To(x / 100, y / 100, after or (not zone and before) or nil, zone) then return true end
+    print("|cfff5cc6bFloating Map|r no route here")
+    return false
+end
+function paste.Arm()
+    if paste.armed or not card or Fighting() then return end
+    paste.armed = true
+    local keys = CreateFrame("Frame", nil, card)
+    if not (keys.SetPropagateKeyboardInput and keys.EnableKeyboard) then return end
+    if not pcall(keys.SetPropagateKeyboardInput, keys, true) then return end
+    local box = CreateFrame("EditBox", nil, card)
+    paste.box = box
+    box:SetAutoFocus(false)
+    if ChatFontNormal then box:SetFontObject(ChatFontNormal) end
+    box:SetSize(1, 1)
+    box:SetPoint("TOPLEFT", card, "TOPLEFT")
+    box:SetAlpha(0)
+    box:EnableMouse(false)
+    box:SetMaxLetters(255)
+    box:SetScript("OnTextChanged", function(self)
+        local text = self:GetText()
+        if not text or text == "" then return end
+        self:SetText("")
+        self:ClearFocus()
+        paste.Take(text)
+    end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEditFocusLost", function(self) self:SetScript("OnUpdate", nil) end)
+    local function Held(self) if Fighting() or not (IsControlKeyDown and IsControlKeyDown()) then self:ClearFocus() end end
+    keys:SetScript("OnKeyDown", function(_, key)
+        if (key == "LCTRL" or key == "RCTRL") and not Fighting() and not box:HasFocus()
+            and (card:IsMouseOver() or PadOn()) then
+            box:SetFocus()
+            box:SetScript("OnUpdate", Held)
+        end
+    end)
+    pcall(keys.EnableKeyboard, keys, true)
+end
+
+---------------------------------------------------------------------------
 -- Focus UI (Blizzard's TOGGLEUIFOCUS binding) on the card: with the card open and no window of the
 -- game's to focus, it puts the pad on the card, and takes it off again. Read only: a post-hook on
 -- the gamepad focus manager's ToggleUIFocus (hooksecurefunc; nothing of Blizzard's written, no
@@ -2182,6 +2272,7 @@ local function Build()
     Grips()
     levels.grip = grip:GetFrameLevel()
     BuildPad()
+    paste.Arm()
     card:SetScript("OnUpdate", Tick)
     card:SetScript("OnHide", function() StopMove() StopSize() panDrag = nil end)
     Place()
@@ -2322,6 +2413,7 @@ events:SetScript("OnEvent", function(_, event, name)
         if route.sticks then route.sticks:Hide() end     -- (the sticks back to the game for the fight)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if route.sticks then route.sticks:Show() end
+        paste.Arm()                                      -- (the card first opened in a fight: now)
     elseif event == "QUEST_LOG_UPDATE" then
         dirty.quests = true
     elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "NEW_WMO_CHUNK" then

@@ -243,3 +243,36 @@ function P.Clock(secs)
     return ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
 end
 function P.Yards(d) return ("%d yd"):format(math.floor((tonumber(d) or 0) + 0.5)) end
+
+-- Pasted coordinates: "73, 63", "73 63", "73.0,63.5", "73,5 63,2", "/way Feralas 73 63 Writhing Deep",
+-- "Writhing Deep 73, 63". x, y (0..100), then the words before them (a zone, or a name) and after
+-- them (a name), nil when none; nil when there are no coordinates. The first two numbers next to
+-- each other (a space, a comma between) in 0..100; a number in a word ("B2") is no coordinate.
+local function Words(s)
+    s = s:gsub("^[%s,;:%-]+", ""):gsub("[%s,;:%-]+$", "")
+    return s ~= "" and s or nil
+end
+function P.Coords(text)
+    if type(text) ~= "string" then return nil end
+    local s = text:gsub("[\r\n]+", " ")
+    s = s:gsub("^%s*/%a+%s*", "", 1):gsub("^#%d+%s*", "", 1)          -- (/way, then a map id: #1444)
+    if s:find("%d,%d+%s+%d+,%d") then s = s:gsub("(%d),(%d)", "%1.%2") end   -- (decimal commas)
+    local nums, at = {}, 1
+    while true do
+        local a, b = s:find("%d+%.?%d*", at)
+        if not a then break end
+        local before, after = s:sub(a - 1, a - 1), s:sub(b + 1, b + 1)
+        if not (before:find("[%a_]") or after:find("[%a_]")) then
+            nums[#nums + 1] = { a = a, b = b, v = tonumber(s:sub(a, b)) }
+        end
+        at = b + 1
+    end
+    for i = 1, #nums - 1 do
+        local p, q = nums[i], nums[i + 1]
+        if s:sub(p.b + 1, q.a - 1):find("^[%s,;]+$") and p.v and q.v
+            and p.v >= 0 and p.v <= 100 and q.v >= 0 and q.v <= 100 then
+            return p.v, q.v, Words(s:sub(1, p.a - 1)), Words(s:sub(q.b + 1))
+        end
+    end
+    return nil
+end

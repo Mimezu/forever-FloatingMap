@@ -253,6 +253,67 @@ check(T.went[2].name == "Rats in the Cellar", "on a quest: its name")
 near(T.went[2].x, World(0.4, 0.4)[1], "its very spot")
 T.Cancel()
 Tick(2)
+
+---------------------------------------------------------------------------
+-- Pasted coordinates: the keyboard's Ctrl on the card focuses a hidden box till let go; what lands in
+-- it is the right-click's route to that spot; a zone named, its map; in a fight, nothing taken
+---------------------------------------------------------------------------
+local keys, box
+for _, fr in ipairs(frames) do
+    if fr.scripts.OnKeyDown then keys = fr end
+    if fr.kind == "EditBox" then box = fr end
+end
+check(keys and box and keys.calls.SetPropagateKeyboardInput[1] == true and keys.calls.EnableKeyboard[1] == true,
+    "a key frame that passes every key on")
+local focus, text, ctrl = false, "", true
+_G.IsControlKeyDown = function() return ctrl end
+box.HasFocus = function() return focus end
+box.SetFocus = function() focus = true end
+box.ClearFocus = function(self) focus = false Fire(self, "OnEditFocusLost") end
+box.GetText = function() return text end
+box.SetText = function(self, t) text = t Fire(self, "OnTextChanged", false) end
+local function Paste(t)
+    mouseOn = true
+    keys.scripts.OnKeyDown(keys, "LCTRL")
+    mouseOn = false
+    text = t
+    Fire(box, "OnTextChanged", true)
+    Tick(2)
+    return T.went[#T.went]
+end
+keys.scripts.OnKeyDown(keys, "LCTRL")
+check(not focus, "Ctrl off the card: the keyboard left alone")
+mouseOn = true
+keys.scripts.OnKeyDown(keys, "V")
+check(not focus, "another key: nothing")
+keys.scripts.OnKeyDown(keys, "LCTRL")
+check(focus and box.scripts.OnUpdate, "Ctrl on the card: the box focused")
+ctrl = false
+box.scripts.OnUpdate(box)
+check(not focus and not box.scripts.OnUpdate, "Ctrl let go: the keyboard given back")
+ctrl, mouseOn = true, false
+local count = #T.went
+local p = Paste("/way 75, 25 Tarren Mill")
+check(#T.went == count + 1 and T.Active() and not focus and text == "", "pasted: a route; the box emptied, let go")
+near(p.x, T.went[1].x, "the right-click's very spot x") near(p.y, T.went[1].y, "y")
+check(p.space == "world" and p.cont == T.went[1].cont and p.map == 1424, "on the zone shown")
+near(p.mx, T.went[1].mx, "its place on the zone (the waypoint) u") near(p.my, T.went[1].my, "v")
+check(p.name == "Tarren Mill", "its name: the words after")
+check(Paste("73.0,63.5").map == 1424 and T.went[#T.went].name == nil, "73.0,63.5: the zone shown, the planner names it")
+check(Paste("Writhing Deep entrance 73, 63").name == "Writhing Deep entrance", "words first, no zone: its name")
+check(Paste("/way Hillsbrad Foothills 50 50").map == 1424, "the zone shown, named")
+_G.C_Map.GetMapChildrenInfo = function() return { { mapID = 1444, name = "Feralas", mapType = 3 } } end
+p = Paste("/way Feralas 73 63 Writhing Deep")
+check(p.map == 1444 and p.name == "Writhing Deep" and math.abs(p.mx - 0.73) < 1e-9, "another zone named: its map")
+count = #T.went
+Paste("hello")
+check(#T.went == count and not focus and text == "", "no coordinates: nothing set, the box let go")
+fighting, mouseOn = true, true
+keys.scripts.OnKeyDown(keys, "LCTRL")
+check(not focus, "in a fight: the keyboard left alone")
+fighting, mouseOn = false, false
+T.Cancel()
+Tick(2)
 -- OpenMap's map on the card: ours over it
 local om = {}
 _G.OpenMapAPI = om
