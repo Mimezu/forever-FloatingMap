@@ -2,6 +2,12 @@
 -- The planner along Elwynn's and Redridge's roads; the flight paths learned (ours and OpenMap's) in its
 -- network; the guide: started, the game's waypoint set and tracked, kept per character, planned again
 -- off the route, done there; flight masters' paths learned; the dungeon corridors' stairs.
+-- (a sibling addon: next to this one, else in the live game folder, for a worktree elsewhere)
+local function Sibling(rel)
+    local f = io.open("../" .. rel, "rb")
+    if f then f:close() return "../" .. rel end
+    return "C:/games/World of Warcraft/_forever_/Interface/AddOns/" .. rel
+end
 local n = 0
 local function check(ok, what) n = n + 1 assert(ok, what) end
 
@@ -163,7 +169,7 @@ check(cells == 2, "two fixes far apart: not joined")
 
 -- The floor drawn in the game's pictures (Data/DungeonFloors.lua), on DungeonNav's own plans: a way that
 -- stays on it, before anything's learned
-assert(loadfile("../DungeonNav/Data.lua"))()
+assert(loadfile(Sibling("DungeonNav/Data.lua")))()
 assert(loadfile("Travel/Data/DungeonFloors.lua"))("FloatingMap", ns)
 local function OnFloor(m, id, way)
     -- (every 1.5 yd along the way, on drawn floor or a cell next to it)

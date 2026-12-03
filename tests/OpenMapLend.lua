@@ -2,7 +2,13 @@
 -- LendArt / LentView / ReturnArt) against a stand-in for its art. Refused while the world map is open;
 -- lent: laid out on the world, shown, its own arrow off, levels lifted in order; the world map opening
 -- takes it back as it was (its map laid out again, levels, shown, arrow).
-local path = arg[1] or "../OpenMap/API.lua"
+-- (a sibling addon: next to this one, else in the live game folder, for a worktree elsewhere)
+local function Sibling(rel)
+    local f = io.open("../" .. rel, "rb")
+    if f then f:close() return "../" .. rel end
+    return "C:/games/World of Warcraft/_forever_/Interface/AddOns/" .. rel
+end
+local path = arg[1] or Sibling("OpenMap/API.lua")
 local n = 0
 local function check(ok, what) n = n + 1 assert(ok, what) end
 
