@@ -31,3 +31,12 @@ Settings: `FloatingMapDB` (account), `FloatingMapCharDB` (route, flight paths pe
 ## Tests
 
 `lua5.1 tests/<Pure|Smoke|Sources|OpenMapLend|Route|Travel>.lua` from this folder.
+
+## Changes
+
+### 0.14.1 (2026-12-03)
+- No more stutters while a route is worked out.
+- Dungeon routes no longer freeze the game when no way is found.
+- Your route survives a /reload inside a dungeon.
+- The pad's sticks work when the card first opened in a fight.
+- The right stick zooms DungeonMap's minimap on the card.
