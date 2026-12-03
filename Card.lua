@@ -1278,7 +1278,6 @@ function route.Second()
     if space == "plan" then
         local u, v, f = route.Here()
         yd = ns.Route.PlanTick(plan.map, plan.id, u and { x = u, y = v, f = f } or nil, clock)
-        route.dirty = true
     end
     local remaining = ns.Route.Remaining(cur)
     local left = remaining and P.Clock(remaining) or yd and P.Yards(yd)
