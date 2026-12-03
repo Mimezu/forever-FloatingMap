@@ -243,6 +243,21 @@ for i = 1, #plain do same = same and math.abs(got[i].x * brd.w - plain[i][1]) < 
 check(same, "the same way as in one go: " .. #got .. " corners")
 Rt.Go(goal, { map = brd, here = here, now = 0 })
 check(Rt.Searching() and Rt.Clear("plan") and not Rt.Searching(), "cleared: the search stops")
+-- no way found (the search gave up): the straight line, and not searched again for FAILED_GAP s
+local max = C.MAX
+C.MAX = 50
+Rt.Go(goal, { map = brd, here = here, now = 0 })
+while Rt.Searching() do driver.scripts.OnUpdate() end
+local r = Rt.Current("plan", 230).plan
+check(r.failed and #Pts() == 2, "no way: the straight line, marked")
+local off = { x = (here.x + goal.x) / 2 + 0.2, y = (here.y + goal.y) / 2, f = here.f }
+local before = changed
+Rt.PlanTick(brd, 230, off, 10)
+check(changed == before, "off it 10 s later: not searched again")
+Rt.PlanTick(brd, 230, off, 31)
+check(changed == before + 1, "30 s later: searched again")
+C.MAX = max
+Rt.Clear("plan")
 _G.debugprofilestop = nil
 
 io.write(("FloatingMap travel: %d checks ok\n"):format(n))

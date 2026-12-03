@@ -17,6 +17,7 @@ Rt.COLORS = {
 Rt.REACH = 6                 -- yd: there, in a dungeon
 Rt.OFF = 10                  -- yd off the way in a dungeon...
 Rt.REPLAN_GAP = 4            -- s: ... planned again, at most this often (a long way takes a tenth of a second)
+Rt.FAILED_GAP = 30           -- s: ... after a search that found no way (it looked at 60000 cells)
 
 local dungeon                -- the route on DungeonNav's plan: { goal, legs, proj, progress, at }
 
@@ -43,7 +44,7 @@ local function Way(map, id, here, goal, pause)
     else
         out = { { x = here.x, y = here.y, f = here.f }, { x = goal.x, y = goal.y, f = goal.f } }
     end
-    return { { kind = "walk", points = out, from = out[1], to = out[#out] } }
+    return { { kind = "walk", points = out, from = out[1], to = out[#out] } }, pts ~= nil
 end
 
 -- yards between two points of DungeonNav's plan (0..1), from its world -> plan sum (w2p)
@@ -89,7 +90,7 @@ local function Pause()
 end
 local function Step(s, slice)
     s.t0, s.slice = clock and clock(), slice
-    local ok, legs = coroutine.resume(s.co)
+    local ok, legs, found = coroutine.resume(s.co)
     if not ok then
         search = nil
         if geterrorhandler then geterrorhandler()(legs) end
@@ -97,7 +98,7 @@ local function Step(s, slice)
         search = nil
         local r = s.r
         if dungeon == r then
-            r.legs, r.progress, r.proj = legs, nil, nil
+            r.legs, r.progress, r.proj, r.failed = legs, nil, nil, not found
             Project(r, s.map, s.here.x, s.here.y)
             if Rt.onChange then Call(Rt.onChange) end
         end
@@ -129,7 +130,7 @@ function Rt.PlanTick(map, id, here, now)
         return nil
     end
     local off = Project(r, map, here.x, here.y)
-    if off > Rt.OFF and (now or 0) - (r.at or 0) >= Rt.REPLAN_GAP and not search then
+    if off > Rt.OFF and (now or 0) - (r.at or 0) >= (r.failed and Rt.FAILED_GAP or Rt.REPLAN_GAP) and not search then
         r.at = now or 0
         Search(r, map, id, here, g)
     end
