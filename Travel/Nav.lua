@@ -33,7 +33,10 @@ local SQRT2 = math.sqrt(2)
 local SWIM = 4.72            -- yd/s à la nage
 local ROAD = 0.7             -- un yard de route compte pour 0,7 (la préférence pour les routes)
 local WEIGHT = 1.35          -- A* pondéré : un peu moins court, bien plus rapide
-local BUDGET = 2500          -- nœuds examinés par image (moins en combat)
+local BUDGET = 2500          -- nœuds examinés par image (moins en combat)...
+-- (Floating Map) ... au plus SLICE ms par image, l'horloge lue tous les CHECK nœuds : 2500 nœuds
+-- coûtaient 35 à 45 ms par image en jeu (PerfProbe, 2026-12-02), une saccade à chaque recherche
+local SLICE, CHECK = 6, 128  -- ms par image (un tiers en combat) ; nœuds entre deux lectures
 local MAX_CELLS = 250000     -- au-delà, on abandonne (l'estimation reste)
 local NEAR_GOAL = 200        -- yd : l'arrivée hors d'atteinte (un plateau, une corniche) ; un chemin
                              -- jusqu'à la case atteinte la plus proche, s'il en est à moins de ça
@@ -445,6 +448,15 @@ local function Clear(m, a, b)
     return false
 end
 
+-- (Floating Map) la part de cette image est-elle prise ? Le temps depuis la reprise (job.t0) ; sans
+-- horloge, le nombre de nœuds d'avant
+local clock = rawget(_G, "debugprofilestop")
+local function Spent(job, n)
+    local fighting = InCombatLockdown()
+    if not (clock and job.t0) then return n >= (fighting and BUDGET / 3 or BUDGET) end
+    return clock() - job.t0 >= (fighting and SLICE / 3 or SLICE)
+end
+
 -- La recherche (une coroutine, reprise à chaque image)
 local function Search(job)
     local m, speed = job.m, job.speed
@@ -518,7 +530,7 @@ local function Search(job)
                 if d < nearestD then nearest, nearestD = id, d end
                 if cell == goalCell and not alt then alt, altAt = id, count + ALT_EXTRA end
             end
-            if budget >= (InCombatLockdown() and BUDGET / 3 or BUDGET) then
+            if budget % CHECK == 0 and Spent(job, budget) then
                 budget = 0
                 coroutine.yield()
                 if job.cancelled then return nil, "cancelled" end
@@ -610,6 +622,7 @@ driver:SetScript("OnUpdate", function()
     local list = {}
     for job in pairs(jobs) do list[#list + 1] = job end
     for _, job in ipairs(list) do
+        job.t0 = clock and clock()
         local ok, result, reason = coroutine.resume(job.co, job)
         if not ok then
             jobs[job] = nil
