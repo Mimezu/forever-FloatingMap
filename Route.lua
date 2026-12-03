@@ -30,12 +30,13 @@ end
 ---------------------------------------------------------------------------
 -- In a dungeon: the way on the plan
 ---------------------------------------------------------------------------
--- (the way from `here` to the goal, as one walk in 0..1 of the plan)
-local function Way(map, id, here, goal)
+-- (the way from `here` to the goal, as one walk in 0..1 of the plan; pause: called now and then by the
+-- search, see Search below)
+local function Way(map, id, here, goal, pause)
     local C = ns.Corridors
     local from = { x = here.x * map.w, y = here.y * map.h, f = here.f }
     local to = { x = goal.x * map.w, y = goal.y * map.h, f = goal.f }
-    local pts = C and C.Find(map, id, from, to) or nil
+    local pts = C and C.Find(map, id, from, to, nil, pause) or nil
     local out = {}
     if pts then
         for i, p in ipairs(pts) do out[i] = { x = p[1] / map.w, y = p[2] / map.h, f = p[3] } end
@@ -73,6 +74,48 @@ local function Project(r, map, x, y)
     return best
 end
 
+-- The search for a way, a slice of each frame (a long or impossible way looks at up to 60000 cells:
+-- over a second in one go): SLICE ms a frame, FIRST ms at once when it starts (most ways are found in
+-- that, so drawn at once as before). Meanwhile the way it replaces stays (a new route: the straight
+-- line). Without the game's clock (tests): in one go.
+Rt.SLICE, Rt.FIRST = 6, 20   -- ms
+local clock = rawget(_G, "debugprofilestop")
+local search                 -- { co, r (the route it's for), map, here, t0, slice }
+local driver
+local function Pause()
+    local s = search
+    if not (clock and s and s.t0 and coroutine.running()) then return end
+    if clock() - s.t0 >= s.slice then coroutine.yield() end
+end
+local function Step(s, slice)
+    s.t0, s.slice = clock and clock(), slice
+    local ok, legs = coroutine.resume(s.co)
+    if not ok then
+        search = nil
+        if geterrorhandler then geterrorhandler()(legs) end
+    elseif coroutine.status(s.co) == "dead" then
+        search = nil
+        local r = s.r
+        if dungeon == r then
+            r.legs, r.progress, r.proj = legs, nil, nil
+            Project(r, s.map, s.here.x, s.here.y)
+            if Rt.onChange then Call(Rt.onChange) end
+        end
+    end
+    if driver then if search then driver:Show() else driver:Hide() end end
+end
+local function Search(r, map, id, here, goal)
+    search = { r = r, map = map, here = here }
+    search.co = coroutine.create(function() return Way(map, id, here, goal, Pause) end)
+    if not driver and CreateFrame then
+        driver = CreateFrame("Frame")
+        driver:Hide()
+        driver:SetScript("OnUpdate", function() if search then Step(search, Rt.SLICE) else driver:Hide() end end)
+    end
+    Step(search, Rt.FIRST)
+end
+function Rt.Searching() return search ~= nil end
+
 -- each second while DungeonNav's plan is on the card (here: { x, y (0..1), f (floor) }, or nil): there ->
 -- cleared; far off the way -> planned again. The yards left, or nil.
 function Rt.PlanTick(map, id, here, now)
@@ -81,14 +124,14 @@ function Rt.PlanTick(map, id, here, now)
     local g = r.goal
     local left = Rt.PlanYards(map, here.x, here.y, g.x, g.y)
     if left and left <= Rt.REACH and (here.f == nil or g.f == nil or here.f == g.f) then
-        dungeon = nil
+        dungeon, search = nil, nil
         if PlaySound then Call(PlaySound, SOUNDKIT and SOUNDKIT.MAP_PING or 3175, "Master") end
         return nil
     end
     local off = Project(r, map, here.x, here.y)
-    if off > Rt.OFF and (now or 0) - (r.at or 0) >= Rt.REPLAN_GAP then
-        r.legs, r.progress, r.proj, r.at = Way(map, id, here, g), nil, nil, now or 0
-        Project(r, map, here.x, here.y)
+    if off > Rt.OFF and (now or 0) - (r.at or 0) >= Rt.REPLAN_GAP and not search then
+        r.at = now or 0
+        Search(r, map, id, here, g)
     end
     -- (the way left, along it)
     local pts, p = r.legs[1].points, r.proj
@@ -111,8 +154,12 @@ function Rt.Go(goal, ctx)
         return T and T.Go(goal) or false
     end
     if not (ctx and ctx.map and ctx.here) then return false end
-    dungeon = { goal = goal, legs = Way(ctx.map, goal.id, ctx.here, goal), at = ctx.now or 0 }
-    Project(dungeon, ctx.map, ctx.here.x, ctx.here.y)
+    -- (the straight line till the way is found: at once, mostly)
+    local h = ctx.here
+    local line = { { x = h.x, y = h.y, f = h.f }, { x = goal.x, y = goal.y, f = goal.f } }
+    dungeon = { goal = goal, legs = { { kind = "walk", points = line, from = line[1], to = line[2] } }, at = ctx.now or 0 }
+    Project(dungeon, ctx.map, h.x, h.y)
+    Search(dungeon, ctx.map, goal.id, h, goal)
     return true
 end
 
@@ -177,7 +224,7 @@ end
 function Rt.Clear(space)
     if space == "plan" then
         local was = dungeon ~= nil
-        dungeon = nil
+        dungeon, search = nil, nil
         return was
     end
     local T = ns.Travel

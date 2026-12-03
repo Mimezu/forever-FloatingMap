@@ -2408,6 +2408,7 @@ events:SetScript("OnEvent", function(_, event, name)
         Focus.Hook()
         -- (the route changed: drawn again)
         if ns.Travel then ns.Travel.onChange = function() route.dirty = true end end
+        if ns.Route then ns.Route.onChange = function() route.dirty = true end end   -- (a dungeon way found)
         if db.shown then API.Show() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         if route.sticks then route.sticks:Hide() end     -- (the sticks back to the game for the fight)

@@ -217,4 +217,32 @@ local long = C.Find(brd, 230, { x = ax, y = ay, f = af }, { x = bx, y = by, f = 
 secs = os.clock() - clock
 check(long and secs < 1.5, "Blackrock Depths end to end: " .. (long and #long or 0) .. " corners in " .. math.floor(secs * 1000) .. " ms")
 
+-- The way searched a slice a frame (Route.lua): set, the straight line at once; found over frames, the same
+-- way as in one go; the old way kept meanwhile; cleared, the search stops
+local ms = 0
+_G.debugprofilestop = function() ms = ms + 1 return ms end         -- (each read: 1 ms later)
+local frameAt = #frames + 1
+assert(loadfile("Route.lua"))("FloatingMap", ns)
+local Rt = ns.Route
+Rt.FIRST, Rt.SLICE = 1, 1                                       -- (a pause each 128 cells)
+local plain = C.Find(brd, 230, { x = ax, y = ay, f = af }, { x = bx, y = by, f = bf }, {})
+local changed = 0
+Rt.onChange = function() changed = changed + 1 end
+local here = { x = ax / brd.w, y = ay / brd.h, f = af }
+local goal = { space = "plan", id = 230, x = bx / brd.w, y = by / brd.h, f = bf }
+check(Rt.Go(goal, { map = brd, here = here, now = 0 }), "a dungeon route set")
+local function Pts() return Rt.Current("plan", 230).legs[1].points end
+check(Rt.Searching() and #Pts() == 2, "searching: the straight line meanwhile")
+local driver = frames[frameAt]
+local steps = 0
+while Rt.Searching() and steps < 10000 do driver.scripts.OnUpdate() steps = steps + 1 end
+check(not Rt.Searching() and steps > 5 and changed == 1, "found over " .. steps .. " frames, the card told once")
+local got = Pts()
+local same = #got == #plain
+for i = 1, #plain do same = same and math.abs(got[i].x * brd.w - plain[i][1]) < 1e-6 and math.abs(got[i].y * brd.h - plain[i][2]) < 1e-6 end
+check(same, "the same way as in one go: " .. #got .. " corners")
+Rt.Go(goal, { map = brd, here = here, now = 0 })
+check(Rt.Searching() and Rt.Clear("plan") and not Rt.Searching(), "cleared: the search stops")
+_G.debugprofilestop = nil
+
 io.write(("FloatingMap travel: %d checks ok\n"):format(n))

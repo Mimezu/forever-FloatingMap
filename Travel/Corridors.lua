@@ -215,7 +215,9 @@ local function Heap()
     return h
 end
 
-function C.Find(map, id, from, to, db)
+-- (pause: nil, or called every PAUSE cells looked at; it may yield: Route.lua's search a slice a frame)
+local PAUSE = 128
+function C.Find(map, id, from, to, db, pause)
     local g = C.Grid(map, id)
     local s = C.Store(id, db, g) or { cells = {}, stairs = {} }
     local r = C.Rooms(map, id)
@@ -268,6 +270,7 @@ function C.Find(map, id, from, to, db)
             done[k] = true
             seen = seen + 1
             if seen > C.MAX then return nil end
+            if pause and seen % PAUSE == 0 then pause() end
             local f, gx, gy = Unkey(k)
             d0 = dist[k]
             local here = Cost(k)
@@ -324,7 +327,10 @@ function C.Find(map, id, from, to, db)
     local keep, i = { 1 }, 1
     while i < #cells do
         local j = i + 1
-        while j < #cells and Clear(i, j + 1) do j = j + 1 end
+        while j < #cells and Clear(i, j + 1) do
+            j = j + 1
+            if pause and j % PAUSE == 0 then pause() end
+        end
         keep[#keep + 1] = j
         i = j
     end
