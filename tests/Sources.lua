@@ -203,6 +203,16 @@ check(Shown(1001) == 0, "no art of ours under it")
 local view = om.view
 view.scripts.OnMouseWheel(view, 1)
 check(dm.zoomed == 1, "the wheel zooms the minimap")
+-- the pad on it: the right stick zooms it too, in notches
+FloatingMap_Pad()
+local sticks
+for _, fr in ipairs(frames) do if fr.scripts.OnGamePadStick then sticks = fr end end
+sticks.scripts.OnGamePadStick(sticks, "Right", 0, 1)
+Tick(40)
+check(FloatingMapAPI.PadOn() and dm.zoomed == 3, "the pad's right stick zooms the minimap: " .. dm.zoomed)
+sticks.scripts.OnGamePadStick(sticks, "Right", 0, 0)
+FloatingMap_Pad()
+dm.zoomed = 1
 view.w = 300
 Tick(2)
 check(dm.fits == 1, "the view sized: the minimap fitted again")

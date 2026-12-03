@@ -1387,6 +1387,16 @@ function route.CVar(name, default)
     return v and v > 0 and v or default
 end
 function route.Move(dt)
+    if source == "dungeonmap" then
+        -- (DungeonMap's minimap: no art of ours, no reticle; the right stick zooms it in notches)
+        local _, zy = P.Stick(0, route.zy)
+        if zy ~= 0 then
+            route.notch = (route.notch or 0) + dt
+            local dm = DM()
+            if route.notch > 0.3 and dm then route.notch = 0 Call(dm.Zoom, zy > 0 and 1 or -1) end
+        end
+        return
+    end
     if not (artW and vW > 0 and vS > 0) then return end
     if not route.rx then
         route.rx, route.ry = vW / 2, vH / 2
@@ -1407,16 +1417,7 @@ function route.Move(dt)
         end
     end
     local _, zy = P.Stick(0, route.zy)
-    if zy ~= 0 then
-        if source == "dungeonmap" then
-            -- (DungeonMap's minimap zooms in notches)
-            route.notch = (route.notch or 0) + dt
-            local dm = DM()
-            if route.notch > 0.3 and dm then route.notch = 0 Call(dm.Zoom, zy > 0 and 1 or -1) end
-        else
-            route.ZoomBy(math.exp(zy * route.zoomRate * dt), route.rx, route.ry)
-        end
-    end
+    if zy ~= 0 then route.ZoomBy(math.exp(zy * route.zoomRate * dt), route.rx, route.ry) end
 end
 function route.Reticle()
     local r = route.reticle
