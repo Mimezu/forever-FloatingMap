@@ -120,6 +120,7 @@ local ns = {}
 assert(loadfile("MimezuPad.lua"))("FloatingMap", ns)
 assert(loadfile("Pure.lua"))("FloatingMap", ns)
 assert(loadfile("Route.lua"))("FloatingMap", ns)
+assert(loadfile("OpenMapLend.lua"))("FloatingMap", ns)
 assert(loadfile("Card.lua"))("FloatingMap", ns)
 local events
 for _, f in ipairs(frames) do if f.scripts.OnEvent then events = f end end
@@ -135,7 +136,22 @@ check(Row() == "" and Shown(1001) == 1, "no addon: no circles, the zone's art")
 check(FloatingMapAPI.Source() == "blizzard", "Blizzard's map")
 check(MimezuPad.Top() == nil and not FloatingMapAPI.PadOn(), "opened: the pad not taken")
 
--- OpenMap (with its lending hook): Blizzard, OpenMap; OpenMap's map wanted by default
+-- an OpenMap without the parts its map is borrowed with (another version): Blizzard's art only, and
+-- /fmap why names the part
+_G.OpenMap = { MapStitch = {}, GetModule = function() return {} end }
+_G.OpenMapAPI = { WorldFromMap = function(_, x, y) return 0.2 + 0.1 * x, 0.3 + 0.1 * y end }
+events.scripts.OnEvent(events, "ZONE_CHANGED_NEW_AREA")
+Tick(70)
+local said
+_G.print = function(s) said = s end
+SlashCmdList.FLOATINGMAP("why")
+_G.print = function() end
+check(Row() == "" and FloatingMapAPI.Source() == "blizzard", "another OpenMap: Blizzard's art")
+check(said and said:find("this OpenMap has no MapStitch.IsBuilt", 1, true), "/fmap why names the part: " .. tostring(said))
+_G.OpenMap = nil
+
+-- OpenMap with a lending of its own (OpenMapAPI.LendArt, should it ever have one; OpenMapLend.lua's tests
+-- have ours): Blizzard, OpenMap; OpenMap's map wanted by default
 local om = { shows = {} }
 _G.OpenMapAPI = om
 function om.WorldFromMap(_, x, y) return 0.2 + 0.1 * x, 0.3 + 0.1 * y end

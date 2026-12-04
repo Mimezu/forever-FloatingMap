@@ -34,6 +34,9 @@ Settings: `FloatingMapDB` (account), `FloatingMapCharDB` (route, flight paths pe
 
 ## Changes
 
+### 0.15.0 (2026-12-03)
+- OpenMap's map on the card with any OpenMap: no change to OpenMap needed.
+
 ### 0.14.1 (2026-12-03)
 - No more stutters while a route is worked out.
 - Dungeon routes no longer freeze the game when no way is found.

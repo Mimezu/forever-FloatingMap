@@ -27,9 +27,9 @@ the title is the dungeon's name; click the gold circle again for the next floor.
 - **Blizzard**: the zone's own art; in a dungeon, Blizzard's dungeon map, floor by floor (art
   from OpenMap's MIT data, `DungeonArt.lua`).
 - **OpenMap**: its seamless map, lent to the card while its world map is closed, with its own
-  icons, party dots and arrow; pan past the zone's edges, zoom out to the world. Needs a small
-  local change in OpenMap (`API.lua`, `Map/*.lua`, marked "local change"); `/fmap why` says why
-  it isn't on the card. In a dungeon: OpenMap's dungeon map (drawn ones for Forever's own).
+  icons, party dots and arrow; pan past the zone's edges, zoom out to the world. OpenMap as it
+  ships (`OpenMapLend.lua` borrows it); `/fmap why` says why it isn't on the card. With the Gamepad
+  UI on, open M once first (OpenMap's controller view builds its map then). In a dungeon: OpenMap's dungeon map (drawn ones for Forever's own).
 - **DungeonMap** (in a dungeon): the live minimap, big, in the card. Wheel: its zoom. The M map
   takes it back while open.
 - **DungeonNav** (in a dungeon it has a plan of): the plan, its bosses, you on it found by its locator.

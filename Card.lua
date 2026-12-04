@@ -200,7 +200,7 @@ end
 
 ---------------------------------------------------------------------------
 -- Where the map comes from. Blizzard: the zone's own art, drawn here from the game's map data.
--- OpenMap: its map, lent to the card (its local lending hook). In a dungeon or raid: DungeonMap's
+-- OpenMap: its map, lent to the card (OpenMapLend.lua). In a dungeon or raid: DungeonMap's
 -- live minimap, lent the same way (its DungeonMapAPI), and DungeonNav's plan of the dungeon, drawn
 -- here from its data (DungeonNavData), you on it from its locator (DungeonNavLocator: your
 -- position found from the flight masters' distances). A circle each at the map's top left picks
@@ -216,7 +216,14 @@ local SOURCES = {
     dungeonnav = { name = "DungeonNav", addon = "DungeonNav", icon = "Interface\\Icons\\INV_Misc_Map03", marks = false },
 }
 
-local function OM() return rawget(_G, "OpenMapAPI") end
+-- OpenMap's map lent to the card: ours (OpenMapLend.lua, from what OpenMap shows other addons), else
+-- OpenMap's own lending, should it ever have one (nil: neither; ns.OMLend.Why() says why)
+local function OM()
+    local own = ns.OMLend and ns.OMLend.Get()
+    if own then return own end
+    local api = rawget(_G, "OpenMapAPI")
+    return type(api) == "table" and type(api.LendArt) == "function" and api or nil
+end
 local function DM()
     local api = rawget(_G, "DungeonMapAPI")
     return type(api) == "table" and type(api.LendMinimap) == "function" and api or nil
@@ -917,12 +924,12 @@ end
 
 -- the kinds OpenMap's own map shows itself while it's on the card (its quests, quest starts, flight
 -- masters, dungeons, map pin, your group's dots): ours left out, never two icons for one thing. OpenMap
--- keeps them up while its map is on the card (its local lending hook). Read again each second
+-- keeps them up while its map is on the card (OpenMapLend.lua). Read again each second
 local omHas = {}
 local NO_QUESTS = {}
 local OM_KINDS = { "quests", "questoffers", "flight", "dungeons", "waypoint", "group" }
 local function ReadOMKinds()
-    local om = rawget(_G, "OpenMapAPI")
+    local om = OM()
     for _, k in ipairs(OM_KINDS) do
         omHas[k] = (lentTop and om and om.LentShows and Call(om.LentShows, k)) and true or false
     end
@@ -948,7 +955,7 @@ end
 
 ---------------------------------------------------------------------------
 -- OpenMap's map on the card (with OpenMap installed): lent by OpenMap while its world map is closed
--- (OpenMapAPI.LendArt: only OpenMap's own frames move; the world map opening takes them back). Our own
+-- (OpenMapLend.lua: only OpenMap's own frames move; the world map opening takes them back). Our own
 -- zone art is put away under it; the quest areas, marks and corners go over it.
 ---------------------------------------------------------------------------
 local function SetLevels(top)
@@ -964,9 +971,13 @@ local why = "not tried yet"          -- (/fmap why: why OpenMap's map isn't on t
 local function Lend()
     local om = OM()
     if lentTop then return end
-    if source ~= "openmap" then why = SOURCES[source].name .. " chosen on the card" return end
+    if source ~= "openmap" then
+        -- (OpenMap's chosen but can't be lent: the card fell back to Blizzard's; why)
+        why = (db and db.source == "openmap" and (ns.OMLend and ns.OMLend.Why())) or (SOURCES[source].name .. " chosen on the card")
+        return
+    end
     if floors.Of("openmap") then why = "its dungeon map on the card" return end
-    if not (om and om.LendArt) then why = "OpenMap (with its lending hook) not loaded" return end
+    if not (om and om.LendArt) then why = (ns.OMLend and ns.OMLend.Why()) or "OpenMap not loaded" return end
     if not artW then why = "no map here" return end
     if not worldRect then why = rectWhy or "this zone isn't on OpenMap's world" return end
     local ok, top, reason = pcall(om.LendArt, view, levels.art + 1)
