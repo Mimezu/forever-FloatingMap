@@ -256,6 +256,25 @@ check(Shown(BOSS_ICON) == 1 and Shown("portrait:1621") == 1 and Shown("portrait:
 loc.fix = { 153.85, 62.29, -30, 1.2, 0.1 }             -- (in the first room, level 1)
 Tick(40)
 check(arrow.shown, "a fix: you on the plan")
+-- a tooltip or the loot up: the locator paused (its pin switches make tooltips blink), going again
+-- 0.75 s after the last one went
+local tipShown, stopsBefore = true, loc.stops
+_G.GameTooltip = { IsShown = function() return tipShown end }
+Tick(1)
+check(not loc.running and loc.stops == stopsBefore + 1, "a tooltip: the locator paused")
+Tick(120)
+check(not loc.running, "still paused while the tooltip shows")
+tipShown = false
+Tick(30)
+check(not loc.running, "half a second after: still paused")
+Tick(30)
+check(loc.running and loc.starts[#loc.starts] == 34, "the tooltip gone: going again")
+_G.LootFrame = { IsShown = function() return true end }
+Tick(1)
+check(not loc.running, "the loot up: paused too")
+_G.LootFrame, _G.GameTooltip = nil, nil
+Tick(60)
+check(loc.running, "the loot closed: going again")
 check(Alpha(211720) == 1 and Alpha(211700) < 1, "level 1: its rooms full, the floor above dim")
 check(Shown(BOSS_ICON) == 1 and Shown("portrait:2142") == 1 and Shown("portrait:1621") == 0, "level 1: its bosses only")
 local quests = 0
@@ -267,7 +286,7 @@ instance = nil
 events.scripts.OnEvent(events, "PLAYER_ENTERING_WORLD")
 Tick(3)
 check(FloatingMapAPI.Source() == "openmap" and om.lent, "outside: OpenMap's map again")
-check(not loc.running and loc.stops == 1, "the locator stopped")
+check(not loc.running and loc.stops == stopsBefore + 3, "the locator stopped")
 check(FloatingMapDB.sourceIn == "dungeonnav" and Row() == "blizzard openmap", "the dungeon choice kept; two circles again")
 check(Shown(211720) == 0, "the plan put away")
 check(Shown(BOSS_ICON) == 0 and Shown("portrait:2142") == 0, "its bosses too")

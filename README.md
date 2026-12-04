@@ -34,6 +34,9 @@ Settings: `FloatingMapDB` (account), `FloatingMapCharDB` (route, flight paths pe
 
 ## Changes
 
+### 0.15.1 (2026-12-04)
+- No more blinking tooltips in dungeons with DungeonNav's map on the card.
+
 ### 0.15.0 (2026-12-03)
 - OpenMap's map on the card with any OpenMap: no change to OpenMap needed.
 

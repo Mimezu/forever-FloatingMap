@@ -357,14 +357,27 @@ local function PlanPos()
 end
 
 -- DungeonNav's locator, started while its plan is on the card (its own window keeps it going too)
+-- Paused while a tooltip or the loot is up, and 0.75 s after: each pin it switches to makes the game
+-- redraw what shows the tracked pin, and tooltips blink (Zul'Farrak, Dalaran: up to 18 switches a
+-- second). Checked every frame. Not while DungeonNav's own window keeps it going.
 local function Locate(on)
     local loc = rawget(_G, "DungeonNavLocator")
     if not (type(loc) == "table" and plan.id) then return end
+    local theirs = rawget(_G, "DungeonNavFrame")
+    local own = theirs and theirs:IsShown()
+    if on and not own then
+        plan.tips = plan.tips or { "GameTooltip", "ItemRefTooltip", "ShoppingTooltip1", "LootFrame",
+            "GroupLootFrame1", "GroupLootFrame2", "GroupLootFrame3", "GroupLootFrame4" }
+        for _, name in ipairs(plan.tips) do
+            local f = rawget(_G, name)
+            if f and Call(f.IsShown, f) then plan.quietAt, on = GetTime(), false break end
+        end
+        if on and GetTime() - (plan.quietAt or 0) < 0.75 then return end
+    end
     if on then
         if card and card:IsShown() and not Call(loc.IsRunning) then Call(loc.Start, plan.id) end
     elseif Call(loc.IsRunning) then
-        local theirs = rawget(_G, "DungeonNavFrame")
-        if not (theirs and theirs:IsShown()) then Call(loc.Stop) end
+        if not own then Call(loc.Stop) end
     end
 end
 
@@ -2063,13 +2076,14 @@ local function Tick(_, dt)
     clock = clock + dt
     since = since + dt
     if dirty.zone or dirty.map or dirty.quests or dirty.blobs or dirty.places or dirty.rares then Refresh() end
+    -- (DungeonNav's locator: paused under a tooltip; going again after, or after its window closed)
+    if source == "dungeonnav" then Locate(true) end
     -- (the zone can change without an event the card hears: checked now and then; the sources too)
     if since > 1 then
         since = 0
         dirty.zone, dirty.rares = true, true
         Resolve()
         ReadOMKinds()
-        if source == "dungeonnav" then Locate(true) end     -- (DungeonNav's window closing stopped it)
         TraceLocator()
         route.Second()
     end
