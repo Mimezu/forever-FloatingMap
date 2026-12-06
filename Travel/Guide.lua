@@ -419,17 +419,37 @@ end)
 -- Flight masters: the paths you've learned (when one's map opens) and the time of each direct flight
 -- taken (FloatingMapDB.flightTimes, "from|to" by the flight masters' names), as OpenMap learns them
 ---------------------------------------------------------------------------
+-- (a path the map lists as not learned (DISTANT, NONE) is marked false: a list carried over from
+-- another character heals; a learned slot wins when several share a name, as in OpenMap)
 local LEARNED = { CURRENT = true, REACHABLE = true, UNREACHABLE = true }
 local taxi = {}
 local function OnTaxiMap()
     if type(FloatingMapCharDB) ~= "table" or not NumTaxiNodes then return end
     FloatingMapCharDB.flightsKnown = FloatingMapCharDB.flightsKnown or {}
     taxi.here = nil
+    local scanned = {}
     for i = 1, NumTaxiNodes() do
         local name, kind = TaxiNodeName(i), TaxiNodeGetType(i)
-        if LEARNED[kind] and type(name) == "string" then FloatingMapCharDB.flightsKnown[name] = true end
+        if type(name) == "string" and name ~= "" then
+            if LEARNED[kind] then
+                scanned[name] = true
+            elseif type(kind) == "string" and scanned[name] == nil then
+                scanned[name] = false
+            end
+        end
         if kind == "CURRENT" then taxi.here = name end
     end
+    for name, known in pairs(scanned) do FloatingMapCharDB.flightsKnown[name] = known end
+end
+-- The per-character save carries its character: a save from another one (copied over) loses its
+-- flights and its route.
+local function OwnSave()
+    local ok, guid = pcall(UnitGUID, "player")
+    if not ok or type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
+    if FloatingMapCharDB.guid ~= nil and FloatingMapCharDB.guid ~= guid then
+        FloatingMapCharDB.flightsKnown, FloatingMapCharDB.route = nil, nil
+    end
+    FloatingMapCharDB.guid = guid
 end
 if hooksecurefunc and TakeTaxiNode then
     hooksecurefunc("TakeTaxiNode", function(i)
@@ -474,6 +494,7 @@ end
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
         FloatingMapCharDB = type(FloatingMapCharDB) == "table" and FloatingMapCharDB or {}
+        OwnSave()
         if Valid(FloatingMapCharDB.route) and C_Timer then C_Timer.After(RESUME_DELAY, Resume) end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         Resume()

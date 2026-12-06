@@ -34,6 +34,10 @@ Settings: `FloatingMapDB` (account), `FloatingMapCharDB` (route, flight paths pe
 
 ## Changes
 
+### 0.15.2 (2026-12-06)
+- Routes use only flights this character has: a flight map open unmarks the ones not learned.
+- A save from another character drops its flights and route.
+
 ### 0.15.1 (2026-12-04)
 - No more blinking tooltips in dungeons with DungeonNav's map on the card.
 

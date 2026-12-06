@@ -102,7 +102,24 @@ events.scripts.OnEvent(events, "PLAYER_LOGIN")
 events.scripts.OnEvent(events, "TAXIMAP_OPENED")
 local known = FloatingMapCharDB.flightsKnown
 check(known["Stormwind, Elwynn"] and known["Sentinel Hill, Westfall"] and not known["Darkshire, Duskwood"], "learned at a flight master")
-FloatingMapCharDB.flightsKnown = nil
+-- a list carried over from another character: what the map says is not learned heals to false
+known["Darkshire, Duskwood"] = true
+events.scripts.OnEvent(events, "TAXIMAP_OPENED")
+check(known["Darkshire, Duskwood"] == false, "not learned on the map: marked false")
+_G.OpenMap = { GetModule = function() return { char = { flightsKnown = { ["Darkshire, Duskwood"] = true } }, db = {} } end }
+check(G.Build().known == 2, "false in ours wins over OpenMap's list")
+_G.OpenMap = nil
+-- the save carries its character: another one's loses flights and route
+local guid = "Player-1-A"
+_G.UnitGUID = function(unit) return unit == "player" and guid or nil end
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+check(FloatingMapCharDB.guid == "Player-1-A" and FloatingMapCharDB.flightsKnown, "stamped, its own flights kept")
+guid = "Player-1-B"
+FloatingMapCharDB.route = { cont = 0, x = 1, y = 1, name = "Far" }
+events.scripts.OnEvent(events, "PLAYER_LOGIN")
+check(FloatingMapCharDB.guid == "Player-1-B" and FloatingMapCharDB.flightsKnown == nil and FloatingMapCharDB.route == nil, "another character's save: flights and route cleared")
+_G.UnitGUID = nil
+FloatingMapCharDB.flightsKnown, FloatingMapCharDB.guid = nil, nil
 
 ---------------------------------------------------------------------------
 -- The guide

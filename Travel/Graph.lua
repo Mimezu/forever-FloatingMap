@@ -99,12 +99,16 @@ end
 local function KnownSet(F)
     local known = {}
     -- (ours, Guide.lua learns them at each flight master; and OpenMap's)
+    -- (false in ours: seen as not learned at a flight master, whatever OpenMap's list says)
     local learned = {}
     local mine = type(FloatingMapCharDB) == "table" and FloatingMapCharDB.flightsKnown
     local mod = OpenMapModule()
     local theirs = mod and type(mod.char) == "table" and mod.char.flightsKnown
     for _, list in ipairs({ mine, theirs }) do
-        if type(list) == "table" then for k in pairs(list) do learned[k] = true end end
+        if type(list) == "table" then for k, v in pairs(list) do if v then learned[k] = true end end end
+    end
+    if type(mine) == "table" then
+        for k, v in pairs(mine) do if v == false then learned[k] = nil end end
     end
     local names, seen, hidden = GameNodes()
     if next(learned) then

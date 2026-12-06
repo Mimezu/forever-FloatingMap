@@ -2,7 +2,7 @@
 ## Title: |cfff5cc6bFloating|rMap
 ## Notes: A floating map card of its own: the zone, your quests, you, the way there. Blizzard's map untouched. /fmap
 ## Author: Mimezu
-## Version: 0.15.1
+## Version: 0.15.2
 ## X-License: GPL-3.0-or-later
 ## SavedVariables: FloatingMapDB
 ## SavedVariablesPerCharacter: FloatingMapCharDB
